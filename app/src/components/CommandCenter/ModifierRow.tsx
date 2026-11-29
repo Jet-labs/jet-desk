@@ -4,8 +4,9 @@
  * Modifier keys toggle (sticky); action keys fire immediately.
  */
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { Theme } from '../../constants/theme';
 
 interface ModifierRowProps {
@@ -25,6 +26,26 @@ const MODIFIER_KEYS = [
 
 export function ModifierRow({ onKeyTap, onKeyDown, onKeyUp }: ModifierRowProps) {
   const [activeModifiers, setActiveModifiers] = useState<Set<string>>(new Set());
+  const activeRef = useRef<Set<string>>(new Set());
+
+  const releaseAll = useCallback(() => {
+    for (const key of activeRef.current) {
+      try { onKeyUp(key); } catch { /* ignore */ }
+    }
+    activeRef.current.clear();
+    setActiveModifiers(new Set());
+  }, [onKeyUp]);
+
+  // A sticky Ctrl/Alt/Win must never survive tab navigation or unmount.
+  useEffect(() => {
+    return () => {
+      for (const key of activeRef.current) {
+        try { onKeyUp(key); } catch { /* ignore */ }
+      }
+      activeRef.current.clear();
+    };
+  }, [onKeyUp]);
+  useFocusEffect(useCallback(() => () => releaseAll(), [releaseAll]));
 
   const handlePress = useCallback((item: typeof MODIFIER_KEYS[number]) => {
     if (item.isModifier) {
@@ -32,17 +53,19 @@ export function ModifierRow({ onKeyTap, onKeyDown, onKeyUp }: ModifierRowProps) 
         const next = new Set(prev);
         if (next.has(item.key)) {
           next.delete(item.key);
+          activeRef.current.delete(item.key);
           onKeyUp(item.key);
         } else {
           next.add(item.key);
+          activeRef.current.add(item.key);
           onKeyDown(item.key);
         }
         return next;
       });
     } else {
-      onKeyTap(item.key, Array.from(activeModifiers));
+      onKeyTap(item.key, Array.from(activeRef.current));
     }
-  }, [activeModifiers, onKeyTap, onKeyDown, onKeyUp]);
+  }, [onKeyTap, onKeyDown, onKeyUp]);
 
   return (
     <View style={styles.container}>

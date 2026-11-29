@@ -87,13 +87,52 @@ export function computeFingerprint(certPem: string): string {
 
 // ─── Local IP ─────────────────────────────────────────────────────────────────
 
+/**
+ * Pick the most likely LAN address.
+ *
+ * `os.networkInterfaces()` ordering is not stable and frequently puts Hyper-V,
+ * WSL, Docker or VPN adapters first. Choosing those addresses makes the QR code
+ * and mDNS advertisement unreachable from a phone on Wi-Fi.
+ */
 export function getLocalIp(): string {
+  const candidates: Array<{ name: string; address: string; score: number }> = [];
   const nets = os.networkInterfaces();
-  for (const iface of Object.values(nets)) {
+
+  for (const [name, iface] of Object.entries(nets)) {
     if (!iface) continue;
     for (const addr of iface) {
-      if (addr.family === 'IPv4' && !addr.internal) return addr.address;
+      const isV4 = addr.family === 'IPv4' || (addr.family as unknown as number) === 4;
+      if (!isV4 || addr.internal) continue;
+      const lower = name.toLowerCase();
+      let score = 0;
+
+      if (/(wi-?fi|wlan|wireless)/.test(lower)) score += 40;
+      else if (/ethernet|eth\d|en\d/.test(lower)) score += 30;
+
+      if (/vEthernet|hyper-v|vmware|virtualbox|docker|wsl|loopback|bluetooth/i.test(name)) score -= 60;
+      if (/vpn|tailscale|zerotier|tap|tun|wireguard|nordlynx/i.test(lower)) score -= 50;
+
+      if (/^192\.168\./.test(addr.address)) score += 10;
+      else if (/^10\./.test(addr.address)) score += 8;
+      else if (/^172\.(1[6-9]|2\d|3[01])\./.test(addr.address)) score += 6;
+      else if (/^169\.254\./.test(addr.address)) score -= 80;
+
+      candidates.push({ name, address: addr.address, score });
     }
   }
-  return '127.0.0.1';
+
+  candidates.sort((a, b) => b.score - a.score);
+  return candidates[0]?.address || '127.0.0.1';
+}
+
+export function getLocalAddresses(): Array<{ iface: string; address: string; mac: string; family: string }> {
+  const result: Array<{ iface: string; address: string; mac: string; family: string }> = [];
+  for (const [iface, list] of Object.entries(os.networkInterfaces())) {
+    if (!list) continue;
+    for (const addr of list) {
+      if (addr.internal) continue;
+      result.push({ iface, address: addr.address, mac: addr.mac, family: addr.family });
+    }
+  }
+  return result;
 }

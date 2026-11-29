@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'">
+<title>JetDesk Console</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #171717; --bg-deep: #0f0f0f; --surface: #1c1c1c; --surface-2: #222;
+    --border-sub: #242424; --border: #2e2e2e; --border-hi: #363636;
+    --text: #fafafa; --text-2: #b4b4b4; --text-3: #898989; --text-dim: #4d4d4d;
+    --green: #3ecf8e; --green-link: #00c573; --green-dim: rgba(62,207,142,.08);
+    --green-border: rgba(62,207,142,.3); --red: #e5484d; --red-dim: rgba(229,72,77,.12);
+    --yellow: #f5a623; --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px;
+    --radius-xl: 16px; --radius-pill: 9999px;
+    --mono: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+  }
+  html { font-size: 16px; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+    background: var(--bg); color: var(--text); line-height: 1.5; min-height: 100vh; -webkit-font-smoothing: antialiased; }
+  a { color: var(--green-link); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  button, input, select, textarea { font: inherit; }
+  .sidebar { width: 248px; min-height: 100vh; background: var(--bg-deep); border-right: 1px solid var(--border);
+    display: flex; flex-direction: column; position: fixed; inset: 0 auto 0 0; z-index: 10; }
+  .brand { padding: 24px 20px 18px; border-bottom: 1px solid var(--border); }
+  .brand h1 { font-size: 18px; font-weight: 500; display: flex; align-items: center; gap: 10px; line-height: 1; }
+  .brand-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--green);
+    box-shadow: 0 0 8px rgba(62,207,142,.4); flex: 0 0 auto; }
+  .brand-meta { font-size: 12px; color: var(--text-3); margin-top: 7px; font-family: var(--mono); letter-spacing: .3px; }
+  .nav { padding: 12px 8px; flex: 1; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
+  .nav-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-sm);
+    color: var(--text-3); font-size: 14px; cursor: pointer; border: 1px solid transparent; user-select: none;
+    background: none; text-align: left; width: 100%; transition: background .15s, color .15s, border-color .15s; }
+  .nav-item:hover { background: var(--surface); color: var(--text-2); }
+  .nav-item.active { background: var(--surface); border-color: var(--border); color: var(--text); font-weight: 500; }
+  .nav-item svg { width: 16px; height: 16px; opacity: .65; flex: 0 0 auto; }
+  .nav-item.active svg { opacity: 1; }
+  .sidebar-footer { padding: 14px 20px; border-top: 1px solid var(--border); font-size: 11px;
+    color: var(--text-dim); font-family: var(--mono); letter-spacing: 1.2px; text-transform: uppercase; }
+  .main { margin-left: 248px; min-height: 100vh; padding: 36px 44px 64px; }
+  .main-inner { max-width: 1100px; }
+  .page-head { margin-bottom: 28px; display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; }
+  .page-head h2 { font-size: 24px; font-weight: 400; letter-spacing: -.16px; line-height: 1.33; }
+  .page-head p { color: var(--text-3); font-size: 14px; margin-top: 3px; }
+  .head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-bottom: 28px; }
+  .stat-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 18px 20px; }
+  .stat-label { font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: 1.2px;
+    font-family: var(--mono); margin-bottom: 8px; }
+  .stat-value { font-size: 24px; font-weight: 400; line-height: 1.1; overflow-wrap: anywhere; }
+  .stat-value.green { color: var(--green); } .stat-value.mono { font-family: var(--mono); font-size: 16px; }
+  .stat-sub { font-size: 12px; color: var(--text-3); margin-top: 6px; }
+  .code-label { font-family: var(--mono); font-size: 11px; letter-spacing: 1.2px; text-transform: uppercase;
+    color: var(--text-3); margin: 26px 0 10px; }
+  .table-wrap { border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+  table { width: 100%; border-collapse: collapse; }
+  thead th { background: var(--bg-deep); font-size: 11px; font-weight: 500; color: var(--text-3);
+    text-transform: uppercase; letter-spacing: 1.2px; font-family: var(--mono); padding: 11px 14px; text-align: left;
+    border-bottom: 1px solid var(--border); }
+  tbody td { padding: 12px 14px; font-size: 13px; color: var(--text-2); border-bottom: 1px solid var(--border-sub); }
+  tbody tr:last-child td { border-bottom: none; } tbody tr:hover { background: var(--surface); }
+  .td-mono { font-family: var(--mono); font-size: 12px; color: var(--text-3); }
+  .empty-cell { text-align: center; padding: 44px 24px; color: var(--text-dim); font-size: 13px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 18px;
+    font-size: 13px; font-weight: 500; border: 1px solid var(--border-hi); border-radius: var(--radius-pill);
+    background: var(--bg-deep); color: var(--text); cursor: pointer; line-height: 1.2; transition: all .15s; }
+  .btn:hover { border-color: #4a4a4a; background: var(--surface); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn-primary { background: var(--green); color: var(--bg-deep); border-color: var(--green); }
+  .btn-primary:hover { background: var(--green-link); border-color: var(--green-link); }
+  .btn-danger { color: var(--red); border-color: rgba(229,72,77,.3); }
+  .btn-danger:hover { background: var(--red-dim); border-color: var(--red); }
+  .btn-sm { padding: 6px 12px; font-size: 12px; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: var(--radius-pill);
+    font-size: 11px; font-weight: 500; }
+  .badge-green { background: var(--green-dim); border: 1px solid var(--green-border); color: var(--green); }
+  .badge-dim { background: var(--surface-2); border: 1px solid var(--border); color: var(--text-3); }
+  .badge-red { background: var(--red-dim); border: 1px solid rgba(229,72,77,.3); color: var(--red); }
+  .badge-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 20px; }
+  .panel h3 { font-size: 15px; font-weight: 500; margin-bottom: 12px; }
+  .kv { display: grid; grid-template-columns: 120px 1fr; gap: 8px 12px; font-size: 13px; }
+  .kv dt { color: var(--text-3); } .kv dd { color: var(--text-2); overflow-wrap: anywhere; }
+  .bar { height: 6px; background: var(--surface-2); border-radius: var(--radius-pill); overflow: hidden; margin-top: 8px; }
+  .bar > span { display: block; height: 100%; background: var(--green); border-radius: inherit; transition: width .3s; }
+  .bar.warn > span { background: var(--yellow); } .bar.bad > span { background: var(--red); }
+  .quick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+  .quick { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px;
+    border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); cursor: pointer;
+    color: var(--text); text-align: left; transition: border-color .15s, background .15s; }
+  .quick:hover { border-color: var(--border-hi); background: var(--surface-2); }
+  .quick strong { font-size: 13px; font-weight: 500; } .quick span { font-size: 12px; color: var(--text-3); }
+  .qr-wrap { display: flex; gap: 36px; align-items: flex-start; flex-wrap: wrap; }
+  .qr-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-xl);
+    padding: 28px; text-align: center; min-width: 300px; }
+  .qr-card img { border-radius: var(--radius-md); background: #fff; padding: 10px; margin-bottom: 18px; display: block; margin-left: auto; margin-right: auto; }
+  .pin { font-size: 34px; letter-spacing: .3em; color: var(--green); background: var(--green-dim);
+    border: 1px solid var(--green-border); border-radius: var(--radius-md); padding: 10px 22px; display: inline-block;
+    margin-bottom: 10px; font-family: var(--mono); }
+  .pin-timer { font-size: 13px; color: var(--red); }
+  .instructions { max-width: 420px; }
+  .instructions h3 { font-size: 17px; font-weight: 400; margin-bottom: 14px; }
+  .steps { list-style: none; padding: 0; }
+  .steps li { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 13px; color: var(--text-2); font-size: 13px; }
+  .step-num { width: 22px; height: 22px; border-radius: 50%; background: var(--surface); border: 1px solid var(--border);
+    display: grid; place-items: center; font-size: 11px; color: var(--text-3); flex: 0 0 auto; margin-top: 1px; }
+  .settings-grid { display: grid; gap: 16px; max-width: 620px; }
+  .form-group { display: flex; flex-direction: column; gap: 6px; }
+  .form-group label { font-size: 13px; font-weight: 500; color: var(--text-2); }
+  .form-hint { font-size: 11px; color: var(--text-dim); line-height: 1.5; }
+  .form-input { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm);
+    padding: 9px 12px; font-size: 13px; color: var(--text); outline: none; width: 100%; }
+  .form-input:focus { border-color: var(--green-border); }
+  input[type="number"].form-input { width: 130px; font-family: var(--mono); }
+  select.form-input { cursor: pointer; }
+  textarea.form-input { font-family: var(--mono); resize: vertical; }
+  .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 20px;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 14px 16px; }
+  .toggle-row strong { font-size: 13px; font-weight: 500; display: block; }
+  .toggle-row small { font-size: 11px; color: var(--text-dim); display: block; margin-top: 2px; }
+  .switch { width: 44px; height: 24px; border-radius: 12px; background: var(--border-hi); position: relative;
+    cursor: pointer; border: none; flex: 0 0 auto; transition: background .2s; }
+  .switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+    background: var(--text); transition: transform .2s; }
+  .switch.on { background: var(--green); } .switch.on::after { transform: translateX(20px); }
+  .log-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .log-container { background: var(--bg-deep); border: 1px solid var(--border); border-radius: var(--radius-lg);
+    max-height: 600px; overflow-y: auto; font-family: var(--mono); font-size: 12px; line-height: 1.6; }
+  .log-entry { padding: 4px 14px; border-bottom: 1px solid var(--border-sub); display: flex; gap: 10px; }
+  .log-entry:last-child { border-bottom: none; }
+  .log-ts { color: var(--text-dim); flex: 0 0 76px; } .log-level { flex: 0 0 44px; font-weight: 500; }
+  .log-level.info { color: var(--green); } .log-level.warn { color: var(--yellow); }
+  .log-level.error { color: var(--red); } .log-level.debug { color: var(--text-3); }
+  .log-msg { color: var(--text-2); overflow-wrap: anywhere; }
+  .search { display: flex; gap: 8px; margin-bottom: 12px; }
+  .search .form-input { max-width: 360px; }
+  .toast { position: fixed; bottom: 24px; right: 24px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius-md); padding: 12px 18px; font-size: 13px; color: var(--text-2); z-index: 100;
+    opacity: 0; transform: translateY(8px); transition: all .25s; pointer-events: none; max-width: 420px; }
+  .toast.show { opacity: 1; transform: translateY(0); }
+  .toast.error { border-color: rgba(229,72,77,.4); color: var(--red); }
+  .muted { color: var(--text-3); } .mono { font-family: var(--mono); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .mt { margin-top: 16px; } .mb { margin-bottom: 16px; }
+  @media (max-width: 900px) { .sidebar { width: 210px; } .main { margin-left: 210px; padding: 26px 22px 56px; } }
+  @media (max-width: 640px) {
+    .sidebar { width: 100%; min-height: auto; position: static; flex-direction: row; align-items: center;
+      overflow-x: auto; border-right: none; border-bottom: 1px solid var(--border); }
+    .brand { border-bottom: none; padding: 14px 16px; } .brand-meta { display: none; }
+    .nav { flex-direction: row; padding: 8px; flex: 1; } .nav-item { width: auto; white-space: nowrap; }
+    .nav-item span { display: none; } .sidebar-footer { display: none; }
+    .main { margin-left: 0; padding: 20px 16px 56px; }
+    .stat-grid { grid-template-columns: 1fr 1fr; }
+    .qr-wrap { flex-direction: column; }
+  }
+</style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <h1><span class="brand-dot"></span>JetDesk</h1>
+      <div class="brand-meta" id="brand-meta">Connecting…</div>
+    </div>
+    <nav class="nav" id="nav"></nav>
+    <div class="sidebar-footer">v<span id="brand-version">—</span> · local console</div>
+  </aside>
+  <main class="main"><div class="main-inner" id="page"></div></main>
+  <div class="toast" id="toast"></div>
+  <script>window.__JD__ = __JD_CONFIG__;</script>
+  <script>
+  (function () {
+    'use strict';
+    const cfg = window.__JD__ || {};
+    const pageEl = document.getElementById('page');
+    const navEl = document.getElementById('nav');
+    const toastEl = document.getElementById('toast');
+    document.getElementById('brand-meta').textContent = cfg.hostname || 'JetDesk';
+    document.getElementById('brand-version').textContent = cfg.version || '1.0.0';
+
+    const PAGES = [
+      { id: 'dashboard', label: 'Dashboard' },
+      { id: 'pairing', label: 'Pairing' },
+      { id: 'devices', label: 'Devices' },
+      { id: 'apps', label: 'Apps & Windows' },
+      { id: 'remotes', label: 'Custom Remotes' },
+      { id: 'settings', label: 'Settings' },
+      { id: 'logs', label: 'Logs' }
+    ];
+
+    let currentPage = 'dashboard';
+    let pollTimer = null;
+    let pairingTimer = null;
+    let pairingData = null;
+    let pairingSeconds = 0;
+    let appsState = { apps: [], windows: [], query: '' };
+
+    // ── Utilities ────────────────────────────────────────────────────────
+    function h(value) {
+      return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+    function fmtUptime(ms) {
+      const s = Math.floor((ms || 0) / 1000);
+      if (s < 60) return s + 's';
+      const m = Math.floor(s / 60); if (m < 60) return m + 'm ' + (s % 60) + 's';
+      const hrs = Math.floor(m / 60); if (hrs < 24) return hrs + 'h ' + (m % 60) + 'm';
+      return Math.floor(hrs / 24) + 'd ' + (hrs % 24) + 'h';
+    }
+    function fmtAgo(ts) {
+      if (!ts) return '—';
+      const d = Date.now() - ts;
+      if (d < 60000) return 'just now';
+      if (d < 3600000) return Math.floor(d / 60000) + 'm ago';
+      if (d < 86400000) return Math.floor(d / 3600000) + 'h ago';
+      return Math.floor(d / 86400000) + 'd ago';
+    }
+    function fmtBytes(bytes) {
+      if (!Number.isFinite(bytes)) return '—';
+      const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+      let i = 0, n = bytes;
+      while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+      return (i === 0 ? n : n.toFixed(1)) + ' ' + units[i];
+    }
+    function truncId(id) {
+      if (!id || id.length <= 18) return id || '—';
+      return id.slice(0, 8) + '…' + id.slice(-6);
+    }
+    function stat(label, value, opts) {
+      opts = opts || {};
+      const cls = 'stat-value' + (opts.green ? ' green' : '') + (opts.mono ? ' mono' : '');
+      return '<div class="stat-card"><div class="stat-label">' + h(label) + '</div>' +
+        '<div class="' + cls + '">' + (opts.raw ? value : h(value)) + '</div>' +
+        (opts.sub ? '<div class="stat-sub">' + h(opts.sub) + '</div>' : '') + '</div>';
+    }
+    function badge(text, kind) {
+      return '<span class="badge badge-' + (kind || 'green') + '"><span class="badge-dot"></span>' + h(text) + '</span>';
+    }
+    function bar(label, percent, sub) {
+      const p = Math.max(0, Math.min(100, Number(percent) || 0));
+      const cls = p >= 90 ? 'bar bad' : p >= 70 ? 'bar warn' : 'bar';
+      return '<div><div class="row" style="justify-content:space-between"><span class="muted">' + h(label) +
+        '</span><span class="mono">' + Math.round(p) + '%</span></div>' +
+        '<div class="' + cls + '"><span style="width:' + p + '%"></span></div>' +
+        (sub ? '<div class="stat-sub">' + h(sub) + '</div>' : '') + '</div>';
+    }
+    function toast(message, isError) {
+      toastEl.textContent = message;
+      toastEl.className = 'toast show' + (isError ? ' error' : '');
+      clearTimeout(toast._t);
+      toast._t = setTimeout(function () { toastEl.className = 'toast'; }, 2800);
+    }
+    async function api(path, options) {
+      options = options || {};
+      try {
+        const res = await fetch(path, {
+          headers: Object.assign({ 'Content-Type': 'application/json' }, options.headers || {}),
+          method: options.method || 'GET',
+          body: options.body
+        });
+        let data = null;
+        try { data = await res.json(); } catch (e) { data = null; }
+        if (!res.ok) {
+          const message = (data && (data.error || data.message)) || ('HTTP ' + res.status);
+          throw new Error(message);
+        }
+        return data;
+      } catch (error) {
+        toast(error.message || 'Request failed', true);
+        throw error;
+      }
+    }
+
+    // ── Navigation ───────────────────────────────────────────────────────
+    function renderNav() {
+      const icons = {
+        dashboard: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+        pairing: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 7h3v3H7zM14 7h3v3h-3zM7 14h3v3H7z"/>',
+        devices: '<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
+        apps: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+        remotes: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="9" r="2"/><path d="M8 17c0-2 1.8-3 4-3s4 1 4 3"/>',
+        settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/>',
+        logs: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>'
+      };
+      navEl.innerHTML = PAGES.map(function (p) {
+        return '<button class="nav-item' + (currentPage === p.id ? ' active' : '') + '" data-page="' + p.id + '">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">' + icons[p.id] + '</svg>' +
+          '<span>' + h(p.label) + '</span></button>';
+      }).join('');
+    }
+
+    function pageHead(title, sub, actions) {
+      return '<div class="page-head"><div><h2>' + h(title) + '</h2><p>' + h(sub) + '</p></div>' +
+        (actions ? '<div class="head-actions">' + actions + '</div>' : '') + '</div>';
+    }
+
+    // ── Dashboard ────────────────────────────────────────────────────────
+    async function renderDashboard() {
+      const status = await api('/api/status');
+      const connections = await api('/api/connections');
+      const t = status.telemetry || {};
+      const ram = t.ram || {};
+      const conns = connections.connections || [];
+      const actions = '<button class="btn btn-primary btn-sm" data-goto="pairing">Pair a device</button>' +
+        '<button class="btn btn-sm" data-action="refresh">Refresh</button>';
+
+      let html = pageHead('Dashboard', 'Live service, connection and host health', actions);
+      html += '<div class="stat-grid">' +
+        stat('Service', 'Running', { green: true }) +
+        stat('Hostname', status.hostname, {}) +
+        stat('Local IP', status.localIp, { mono: true }) +
+        stat('Uptime', fmtUptime(status.uptime), {}) +
+        stat('Paired devices', status.pairedDevices, {}) +
+        stat('Active connections', status.activeConnections, {}) +
+        stat('Daemon version', 'v' + status.daemonVersion, { mono: true }) +
+        stat('Auto-start', status.autoStart && status.autoStart.installed ? 'Installed' : 'Off',
+          { green: !!(status.autoStart && status.autoStart.installed), sub: status.autoStart && status.autoStart.method }) +
+        '</div>';
+
+      html += '<div class="grid-2">';
+      html += '<div class="panel"><h3>System load</h3>' +
+        bar('CPU', t.cpu, (t.cores || '—') + ' logical cores') +
+        '<div class="mt">' + bar('Memory', ram.percent, fmtBytes(ram.used) + ' / ' + fmtBytes(ram.total)) + '</div>' +
+        '<div class="mt kv"><dt>GPU</dt><dd>' + h((t.gpu && t.gpu.name) || 'Unknown') + '</dd>' +
+        '<dt>Network</dt><dd>' + h((t.network && (t.network.name + ' · ' + t.network.ip)) || '—') + '</dd>' +
+        '<dt>OS uptime</dt><dd>' + h(fmtUptime((t.uptime || 0) * 1000)) + '</dd></div></div>';
+
+      html += '<div class="panel"><h3>Service state</h3><dl class="kv">' +
+        '<dt>TLS port</dt><dd class="mono">' + h(cfg.wsPort) + '</dd>' +
+        '<dt>HTTPS port</dt><dd class="mono">' + h(cfg.httpPort) + '</dd>' +
+        '<dt>Clipboard</dt><dd>' + h(status.clipboard && status.clipboard.watching ? 'Watching (' + status.clipboard.source + ')' : 'Off') + '</dd>' +
+        '<dt>Screen streams</dt><dd>' + h(status.screen && status.screen.subscribers || 0) + ' active</dd>' +
+        '<dt>Pairing sessions</dt><dd>' + h(status.pairing && status.pairing.activeSessions || 0) + '</dd>' +
+        '<dt>Console access</dt><dd>' + (cfg.allowLanConsole ? 'LAN + token' : 'Local only') + '</dd>' +
+        '</dl></div></div>';
+
+      html += '<div class="code-label">Quick actions</div><div class="quick-grid">' +
+        '<button class="quick" data-goto="pairing"><strong>Pair a device</strong><span>QR code + PIN</span></button>' +
+        '<button class="quick" data-goto="apps"><strong>Launch an app</strong><span>Start menu and windows</span></button>' +
+        '<button class="quick" data-goto="remotes"><strong>Custom remotes</strong><span>Build shortcuts</span></button>' +
+        '<button class="quick" data-action="restart"><strong>Restart daemon</strong><span>Keep auto-start</span></button>' +
+        '</div>';
+
+      html += '<div class="code-label">Active connections</div><div class="table-wrap"><table><thead><tr>' +
+        '<th>Device</th><th>Remote IP</th><th>Auth</th><th>Client</th><th>Connected</th></tr></thead><tbody>';
+      if (!conns.length) {
+        html += '<tr><td colspan="5" class="empty-cell">No active connections</td></tr>';
+      } else {
+        conns.forEach(function (c) {
+          html += '<tr><td style="color:var(--text)">' + h(c.deviceName || 'Unknown') + '</td>' +
+            '<td class="td-mono">' + h(c.remoteIp) + '</td>' +
+            '<td>' + badge(c.authState) + '</td>' +
+            '<td class="td-mono">' + h([c.clientPlatform, c.clientVersion].filter(Boolean).join(' ') || '—') + '</td>' +
+            '<td>' + h(fmtAgo(c.connectedAt)) + '</td></tr>';
+        });
+      }
+      html += '</tbody></table></div>';
+      pageEl.innerHTML = html;
+    }
+
+    // ── Pairing ──────────────────────────────────────────────────────────
+    function renderPairing() {
+      const secs = pairingSeconds;
+      const mm = Math.floor(secs / 60);
+      const ss = String(secs % 60).padStart(2, '0');
+      const qr = pairingData && pairingData.qr
+        ? '<img src="' + pairingData.qr + '" width="230" height="230" alt="Pairing QR code">' +
+          '<div class="pin">' + h(pairingData.pin.split('').join(' ')) + '</div>' +
+          '<div class="pin-timer">' + (secs <= 0 ? 'Expired — generate a new code' : 'Expires in ' + mm + ':' + ss) + '</div>'
+        : '<div style="color:var(--text-3);padding:50px 0">Click Generate QR Code to start</div>';
+
+      pageEl.innerHTML = pageHead('Pair new device', 'Scan with the JetDesk phone app, or enter the PIN manually',
+        '<button class="btn btn-primary" data-action="generate">' + (pairingData ? 'Generate new code' : 'Generate QR Code') + '</button>') +
+        '<div class="qr-wrap"><div class="qr-card">' + qr + '</div>' +
+        '<div class="instructions"><h3>How pairing works</h3><ol class="steps">' +
+        '<li><span class="step-num">1</span><span>Click <strong>Generate QR Code</strong>. A one-time PIN and QR code are created on this PC.</span></li>' +
+        '<li><span class="step-num">2</span><span>Open JetDesk on your phone and choose <strong>Scan QR Code</strong>.</span></li>' +
+        '<li><span class="step-num">3</span><span>If scanning is unavailable, type the 6-digit PIN shown here.</span></li>' +
+        '<li><span class="step-num">4</span><span>The phone stores a session token. It will reconnect automatically after this.</span></li>' +
+        '</ol><p class="form-hint mt">Pairing codes expire after 5 minutes. Incorrect PIN attempts are rate-limited and the code is invalidated after 5 failures. This page is only available on the PC itself unless LAN console access is explicitly enabled.</p>' +
+        '</div></div>';
+    }
+
+    async function generatePairing() {
+      try {
+        const data = await api('/api/pair/generate');
+        pairingData = data;
+        pairingSeconds = 300;
+        renderPairing();
+        clearInterval(pairingTimer);
+        pairingTimer = setInterval(function () {
+          pairingSeconds = Math.max(0, pairingSeconds - 1);
+          if (pairingSeconds <= 0) { clearInterval(pairingTimer); pairingTimer = null; }
+          if (currentPage === 'pairing') renderPairing();
+        }, 1000);
+        toast('Pairing code generated');
+      } catch (error) { /* toast already shown */ }
+    }
+
+    // ── Devices ──────────────────────────────────────────────────────────
+    async function renderDevices() {
+      const data = await api('/api/devices');
+      const devices = data.devices || [];
+      let html = pageHead('Paired devices', 'Devices authorized to control this PC',
+        '<button class="btn btn-sm" data-action="refresh">Refresh</button>');
+      html += '<div class="table-wrap"><table><thead><tr><th>Device</th><th>Platform</th><th>Device ID</th><th>Paired</th><th>Last seen</th><th>Last IP</th><th></th></tr></thead><tbody>';
+      if (!devices.length) {
+        html += '<tr><td colspan="7" class="empty-cell">No paired devices. Use Pairing to add one.</td></tr>';
+      } else {
+        devices.forEach(function (d) {
+          html += '<tr><td style="color:var(--text)">' + h(d.deviceName || 'Unknown') + '</td>' +
+            '<td class="td-mono">' + h([d.platform, d.appVersion].filter(Boolean).join(' ') || '—') + '</td>' +
+            '<td class="td-mono" title="' + h(d.deviceId) + '">' + h(truncId(d.deviceId)) + '</td>' +
+            '<td>' + h(fmtAgo(d.pairedAt)) + '</td><td>' + h(fmtAgo(d.lastSeen)) + '</td>' +
+            '<td class="td-mono">' + h(d.lastIp || '—') + '</td>' +
+            '<td class="row"><button class="btn btn-sm" data-rename="' + h(d.deviceId) + '" data-name="' + h(d.deviceName || '') + '">Rename</button>' +
+            '<button class="btn btn-sm btn-danger" data-remove="' + h(d.deviceId) + '">Remove</button></td></tr>';
+        });
+      }
+      html += '</tbody></table></div>';
+      pageEl.innerHTML = html;
+    }
+
+    // ── Apps & windows ───────────────────────────────────────────────────
+    async function loadApps(force) {
+      const [appsData, windowsData] = await Promise.all([
+        api('/api/apps' + (force ? '?refresh=1' : '')),
+        api('/api/windows')
+      ]);
+      appsState.apps = appsData.apps || [];
+      appsState.windows = windowsData.windows || [];
+    }
+
+    function renderApps() {
+      const q = appsState.query.toLowerCase();
+      const apps = appsState.apps.filter(function (a) { return a.name.toLowerCase().indexOf(q) >= 0; }).slice(0, 80);
+      const windows = appsState.windows.filter(function (w) {
+        return !q || (w.title + ' ' + w.name).toLowerCase().indexOf(q) >= 0;
+      });
+      let html = pageHead('Apps & windows', 'Launch applications and manage open windows',
+        '<button class="btn btn-sm" data-action="refresh-apps">Refresh</button>');
+      html += '<div class="search"><input class="form-input" id="app-search" placeholder="Search apps and windows…" value="' + h(appsState.query) + '"></div>';
+      html += '<div class="grid-2"><div class="panel"><h3>Running windows</h3>';
+      if (!windows.length) html += '<div class="empty-cell">No matching windows</div>';
+      windows.slice(0, 60).forEach(function (w) {
+        html += '<div class="row" style="justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border-sub)">' +
+          '<div style="min-width:0"><div style="color:var(--text);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + h(w.title) + '</div>' +
+          '<div class="mono" style="font-size:11px;color:var(--text-3)">' + h(w.name) + (w.pid ? ' · pid ' + h(w.pid) : '') + '</div></div>' +
+          '<div class="row"><button class="btn btn-sm" data-window="focus" data-hwnd="' + h(w.id) + '">Focus</button>' +
+          '<button class="btn btn-sm" data-window="minimize" data-hwnd="' + h(w.id) + '">Min</button>' +
+          '<button class="btn btn-sm btn-danger" data-window="close" data-hwnd="' + h(w.id) + '">Close</button></div></div>';
+      });
+      html += '</div><div class="panel"><h3>Start menu apps</h3>';
+      if (!apps.length) html += '<div class="empty-cell">No matching apps</div>';
+      apps.forEach(function (a) {
+        html += '<div class="row" style="justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--border-sub)">' +
+          '<span style="font-size:13px;color:var(--text-2)">' + h(a.name) + '</span>' +
+          '<button class="btn btn-sm" data-launch="' + h(a.appId) + '">Launch</button></div>';
+      });
+      html += '</div></div>';
+      pageEl.innerHTML = html;
+      const input = document.getElementById('app-search');
+      if (input) {
+        input.addEventListener('input', function (e) {
+          appsState.query = e.target.value;
+          renderApps();
+          const again = document.getElementById('app-search');
+          if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
+        });
+      }
+    }
+
+    // ── Remotes ──────────────────────────────────────────────────────────
+    async function renderRemotes() {
+      const data = await api('/api/remotes/all');
+      const remotes = data.remotes || [];
+      let html = pageHead('Custom remotes', 'Reusable button layouts stored on this PC',
+        '<button class="btn btn-sm" data-action="export-remotes">Export JSON</button>');
+      html += '<div class="table-wrap"><table><thead><tr><th>Name</th><th>Buttons</th><th>Columns</th><th>Enabled</th><th>Updated</th><th></th></tr></thead><tbody>';
+      if (!remotes.length) {
+        html += '<tr><td colspan="6" class="empty-cell">No custom remotes yet. Create one in the phone app.</td></tr>';
+      } else {
+        remotes.forEach(function (r) {
+          html += '<tr><td style="color:var(--text)">' + h(r.name) + '</td><td>' + h((r.buttons || []).length) + '</td>' +
+            '<td>' + h(r.columns) + '</td><td>' + badge(r.enabled ? 'Enabled' : 'Disabled', r.enabled ? 'green' : 'dim') + '</td>' +
+            '<td>' + h(fmtAgo(r.updatedAt)) + '</td>' +
+            '<td><button class="btn btn-sm btn-danger" data-remove-remote="' + h(r.id) + '">Delete</button></td></tr>';
+        });
+      }
+      html += '</tbody></table></div>';
+      pageEl.innerHTML = html;
+    }
+
+    // ── Settings ─────────────────────────────────────────────────────────
+    async function renderSettings() {
+      const c = await api('/api/config');
+      const toggle = function (id, label, hint, on) {
+        return '<div class="toggle-row"><div><strong>' + h(label) + '</strong><small>' + h(hint) + '</small></div>' +
+          '<button class="switch' + (on ? ' on' : '') + '" data-toggle="' + h(id) + '" aria-label="' + h(label) + '"></button></div>';
+      };
+      pageEl.innerHTML = pageHead('Settings', 'Screen, security, startup and terminal policy',
+        '<button class="btn btn-primary btn-sm" data-action="save-settings">Save settings</button>') +
+        '<div class="settings-grid">' +
+        '<div class="form-group"><label>Screen capture FPS</label><input class="form-input" type="number" id="s-fps" min="1" max="30" value="' + h(c.screenCaptureFps) + '"><span class="form-hint">1–30. Higher values use more Wi-Fi bandwidth.</span></div>' +
+        '<div class="form-group"><label>Screen quality</label><input class="form-input" type="number" id="s-quality" min="10" max="95" value="' + h(c.screenCaptureQuality) + '"><span class="form-hint">JPEG quality (10–95).</span></div>' +
+        '<div class="form-group"><label>Screen scale</label><input class="form-input" type="number" id="s-scale" min="0.2" max="1" step="0.1" value="' + h(c.screenCaptureScale) + '"><span class="form-hint">0.2–1.0 downscale factor.</span></div>' +
+        '<div class="form-group"><label>Clipboard poll interval (ms)</label><input class="form-input" type="number" id="s-clipboard-ms" min="250" max="10000" step="250" value="' + h(c.clipboardPollMs) + '"><span class="form-hint">Native sequence-number polling; only reads text when it changes.</span></div>' +
+        '<div class="form-group"><label>Telemetry interval (ms)</label><input class="form-input" type="number" id="s-telemetry-ms" min="500" max="30000" step="500" value="' + h(c.telemetryIntervalMs) + '"></div>' +
+        '<div class="form-group"><label>Input rate limit (messages/sec)</label><input class="form-input" type="number" id="s-rate" min="60" max="2000" step="20" value="' + h(c.inputRateLimitPerSecond) + '"><span class="form-hint">Per connection. Excess input is dropped; the session stays alive.</span></div>' +
+        '<div class="form-group"><label>Log level</label><select class="form-input" id="s-loglevel">' +
+        ['debug', 'info', 'warn', 'error'].map(function (v) {
+          return '<option value="' + v + '"' + (c.logLevel === v ? ' selected' : '') + '>' + v + '</option>';
+        }).join('') + '</select></div>' +
+        '<div class="form-group"><label>Allowed terminal commands</label><textarea class="form-input" id="s-shell" rows="4">' + h((c.allowedShellCommands || []).join('\n')) + '</textarea><span class="form-hint">One command per line. Used only when custom commands are disabled, or shown as quick commands when enabled.</span></div>' +
+        toggle('autoStartOnBoot', 'Start on Windows login', 'Installs a logon task with crash restart.', c.autoStartOnBoot) +
+        toggle('autoRestartOnCrash', 'Restart after a crash', 'Watchdog relaunches the daemon after an unexpected exit.', c.autoRestartOnCrash) +
+        toggle('openConsoleOnStart', 'Open console on manual start', 'The console does not open automatically at login.', c.openConsoleOnStart) +
+        toggle('allowLanConsole', 'Allow LAN console (token required)', 'Off by default. Use the tokenized tray link to set the cookie.', c.allowLanConsole) +
+        toggle('clipboardSync', 'Clipboard sync', 'Broadcast clipboard changes to connected phones.', c.clipboardSync) +
+        toggle('allowCustomShellCommands', 'Allow custom commands', 'If off, only the allowlist above is executable.', c.allowCustomShellCommands) +
+        '<div class="row mt"><button class="btn btn-danger" data-action="restart">Restart daemon</button>' +
+        '<button class="btn btn-danger" data-action="shutdown">Stop daemon</button></div>' +
+        '</div>';
+    }
+
+    async function saveSettings() {
+      const value = function (id) { const el = document.getElementById(id); return el ? el.value : undefined; };
+      const config = {
+        screenCaptureFps: Number(value('s-fps')),
+        screenCaptureQuality: Number(value('s-quality')),
+        screenCaptureScale: Number(value('s-scale')),
+        clipboardPollMs: Number(value('s-clipboard-ms')),
+        telemetryIntervalMs: Number(value('s-telemetry-ms')),
+        inputRateLimitPerSecond: Number(value('s-rate')),
+        logLevel: value('s-loglevel'),
+        allowedShellCommands: String(value('s-shell') || '').split('\n').map(function (s) { return s.trim(); }).filter(Boolean),
+        autoStartOnBoot: document.querySelector('[data-toggle="autoStartOnBoot"]').classList.contains('on'),
+        autoRestartOnCrash: document.querySelector('[data-toggle="autoRestartOnCrash"]').classList.contains('on'),
+        openConsoleOnStart: document.querySelector('[data-toggle="openConsoleOnStart"]').classList.contains('on'),
+        allowLanConsole: document.querySelector('[data-toggle="allowLanConsole"]').classList.contains('on'),
+        clipboardSync: document.querySelector('[data-toggle="clipboardSync"]').classList.contains('on'),
+        allowCustomShellCommands: document.querySelector('[data-toggle="allowCustomShellCommands"]').classList.contains('on')
+      };
+      await api('/api/config', { method: 'PATCH', body: JSON.stringify(config) });
+      toast('Settings saved');
+      renderSettings();
+    }
+
+    // ── Logs ─────────────────────────────────────────────────────────────
+    let logFilter = 'info';
+    async function renderLogs() {
+      const data = await api('/api/logs?level=' + encodeURIComponent(logFilter));
+      const logs = data.logs || [];
+      let html = pageHead('Logs', 'Rotating file: ~/.jetdesk/logs/daemon.log',
+        '<select class="form-input" id="log-level" style="width:120px">' +
+        ['debug', 'info', 'warn', 'error'].map(function (l) {
+          return '<option value="' + l + '"' + (logFilter === l ? ' selected' : '') + '>' + l + '</option>';
+        }).join('') + '</select><button class="btn btn-sm" data-action="refresh">Refresh</button>');
+      html += '<div class="log-toolbar"><span class="muted">' + logs.length + ' entries</span><span class="muted mono">newest last</span></div>';
+      html += '<div class="log-container" id="log-container">';
+      if (!logs.length) html += '<div class="empty-cell">No logs at this level</div>';
+      logs.forEach(function (l) {
+        const ts = new Date(l.ts).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        html += '<div class="log-entry"><span class="log-ts">' + h(ts) + '</span><span class="log-level ' + h(l.level) + '">' + h(l.level) + '</span><span class="log-msg">' + h(l.message) + '</span></div>';
+      });
+      html += '</div>';
+      pageEl.innerHTML = html;
+      const select = document.getElementById('log-level');
+      if (select) select.addEventListener('change', function (e) { logFilter = e.target.value; renderLogs(); });
+      const container = document.getElementById('log-container');
+      if (container) container.scrollTop = container.scrollHeight;
+    }
+
+    // ── Router ───────────────────────────────────────────────────────────
+    async function show(page) {
+      currentPage = page;
+      renderNav();
+      clearInterval(pollTimer);
+      pollTimer = null;
+      try {
+        if (page === 'dashboard') {
+          await renderDashboard();
+          pollTimer = setInterval(function () { if (currentPage === 'dashboard') renderDashboard().catch(function () {}); }, 3000);
+        } else if (page === 'pairing') {
+          renderPairing();
+        } else if (page === 'devices') {
+          await renderDevices();
+        } else if (page === 'apps') {
+          renderApps();
+          await loadApps();
+          renderApps();
+        } else if (page === 'remotes') {
+          await renderRemotes();
+        } else if (page === 'settings') {
+          await renderSettings();
+        } else if (page === 'logs') {
+          await renderLogs();
+          pollTimer = setInterval(function () { if (currentPage === 'logs') renderLogs().catch(function () {}); }, 2500);
+        }
+      } catch (error) {
+        pageEl.innerHTML = pageHead('Unable to load', 'The console could not reach the daemon API.') +
+          '<div class="panel"><p class="muted">' + h(error.message || 'Unknown error') + '</p></div>';
+      }
+    }
+
+    // ── Events ───────────────────────────────────────────────────────────
+    navEl.addEventListener('click', function (e) {
+      const btn = e.target.closest('[data-page]');
+      if (!btn) return;
+      const page = btn.getAttribute('data-page');
+      if (page === currentPage) return;
+      if (location.hash !== '#' + page) location.hash = page;
+      else show(page);
+    });
+
+    pageEl.addEventListener('click', async function (e) {
+      const target = e.target.closest('button');
+      if (!target) return;
+      const goto = target.getAttribute('data-goto');
+      if (goto) { location.hash = goto; return; }
+      const action = target.getAttribute('data-action');
+      if (action === 'refresh') { show(currentPage); return; }
+      if (action === 'generate') { await generatePairing(); return; }
+      if (action === 'refresh-apps') { try { await loadApps(true); renderApps(); toast('App list refreshed'); } catch (error) {} return; }
+      if (action === 'export-remotes') {
+        const data = await api('/api/remotes/all');
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'jetdesk-remotes.json';
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+        return;
+      }
+      if (action === 'save-settings') { await saveSettings(); return; }
+      if (action === 'restart') {
+        if (!confirm('Restart the JetDesk daemon now?')) return;
+        await api('/api/actions/restart', { method: 'POST', body: '{}' });
+        toast('Restarting daemon…');
+        return;
+      }
+      if (action === 'shutdown') {
+        if (!confirm('Stop the JetDesk daemon? The phone app will disconnect and auto-start will not restart it until the next login.')) return;
+        await api('/api/actions/shutdown', { method: 'POST', body: '{}' });
+        toast('Stopping daemon…');
+        return;
+      }
+      const rename = target.getAttribute('data-rename');
+      if (rename) {
+        const oldName = target.getAttribute('data-name') || '';
+        const next = prompt('Device name', oldName);
+        if (!next || !next.trim()) return;
+        await api('/api/devices/' + encodeURIComponent(rename), { method: 'PATCH', body: JSON.stringify({ deviceName: next.trim() }) });
+        toast('Device renamed'); renderDevices(); return;
+      }
+      const remove = target.getAttribute('data-remove');
+      if (remove) {
+        if (!confirm('Remove this device? It must be paired again.')) return;
+        await api('/api/devices/' + encodeURIComponent(remove), { method: 'DELETE' });
+        toast('Device removed'); renderDevices(); return;
+      }
+      const launch = target.getAttribute('data-launch');
+      if (launch) {
+        await api('/api/actions/launch', { method: 'POST', body: JSON.stringify({ appId: launch }) }).catch(function () {});
+        return;
+      }
+      const hwnd = target.getAttribute('data-hwnd');
+      const windowAction = target.getAttribute('data-window');
+      if (hwnd && windowAction) {
+        await api('/api/actions/window', { method: 'POST', body: JSON.stringify({ action: windowAction, hwnd: hwnd }) }).catch(function () {});
+        return;
+      }
+      const removeRemote = target.getAttribute('data-remove-remote');
+      if (removeRemote) {
+        if (!confirm('Delete this custom remote?')) return;
+        await api('/api/remotes/' + encodeURIComponent(removeRemote), { method: 'DELETE' });
+        toast('Custom remote deleted');
+        renderRemotes();
+        return;
+      }
+      const toggle = target.getAttribute('data-toggle');
+      if (toggle) { target.classList.toggle('on'); return; }
+    });
+
+    window.addEventListener('hashchange', function () {
+      const page = location.hash.replace('#', '') || 'dashboard';
+      if (PAGES.some(function (p) { return p.id === page; })) show(page);
+    });
+
+    // Initial page: hash wins, then ?page=... (used by the tray /pair link).
+    const queryPage = new URLSearchParams(location.search).get('page');
+    const initial = location.hash.replace('#', '') || queryPage || 'dashboard';
+    const startPage = PAGES.some(function (p) { return p.id === initial; }) ? initial : 'dashboard';
+    if (!location.hash && queryPage) history.replaceState(null, '', '#' + startPage);
+    show(startPage);
+  })();
+  </script>
+</body>
+</html>

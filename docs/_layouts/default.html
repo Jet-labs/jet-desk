@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% if page.title %}{{ page.title }} · {% endif %}{{ site.title }}</title>
+  <meta name="description" content="{{ page.description | default: site.description | escape }}">
+  <meta name="theme-color" content="#0f0f0f">
+  <meta property="og:title" content="{% if page.title %}{{ page.title }} · {% endif %}{{ site.title }}">
+  <meta property="og:description" content="{{ site.description | escape }}">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="{{ page.url | absolute_url }}">
+  <link rel="icon" href="{{ '/assets/icon.png' | relative_url }}">
+  <link rel="stylesheet" href="{{ '/assets/css/style.css' | relative_url }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="{{ '/' | relative_url }}" aria-label="JetDesk home">
+        <img src="{{ '/assets/icon.png' | relative_url }}" alt="" width="30" height="30">
+        <span>JetDesk</span>
+      </a>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a href="{{ '/ARCHITECTURE.html' | relative_url }}"{% if page.url contains 'ARCHITECTURE' %} class="active"{% endif %}>Architecture</a>
+        <a href="{{ '/PROTOCOL.html' | relative_url }}"{% if page.url contains 'PROTOCOL' %} class="active"{% endif %}>Protocol</a>
+        <a href="{{ '/SECURITY.html' | relative_url }}"{% if page.url contains 'SECURITY' %} class="active"{% endif %}>Security</a>
+        <a href="{{ '/OPERATIONS.html' | relative_url }}"{% if page.url contains 'OPERATIONS' %} class="active"{% endif %}>Operations</a>
+        <a href="{{ '/VERIFICATION.html' | relative_url }}"{% if page.url contains 'VERIFICATION' %} class="active"{% endif %}>Verification</a>
+        <a class="nav-download" href="https://github.com/Jet-labs/jet-desk/releases/latest">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap page">
+    {% if page.url != '/' %}
+    <div class="breadcrumb"><a href="{{ '/' | relative_url }}">Docs</a><span>/</span><span>{{ page.title }}</span></div>
+    {% endif %}
+    {{ content }}
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div>
+        <strong>JetDesk</strong>
+        <span class="muted">Local-first remote control for Windows.</span>
+      </div>
+      <div class="footer-links">
+        <a href="{{ '/ROADMAP.html' | relative_url }}">Roadmap</a>
+        <a href="{{ '/DEPRECATIONS.html' | relative_url }}">Deprecations</a>
+        <a href="https://github.com/Jet-labs/jet-desk">GitHub</a>
+        <a href="https://github.com/Jet-labs/jet-desk/issues">Issues</a>
+      </div>
+    </div>
+    <div class="wrap footer-note">
+      ISC licensed. JetDesk controls a real computer; use it only on machines you own or are authorized to control.
+    </div>
+  </footer>
+</body>
+</html>

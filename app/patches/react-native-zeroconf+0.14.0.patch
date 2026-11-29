@@ -1,0 +1,24 @@
+diff --git a/node_modules/react-native-zeroconf/android/src/main/java/com/balthazargronon/RCTZeroconf/ZeroconfReactPackage.java b/node_modules/react-native-zeroconf/android/src/main/java/com/balthazargronon/RCTZeroconf/ZeroconfReactPackage.java
+index aac3ae6..d9d1e8e 100644
+--- a/node_modules/react-native-zeroconf/android/src/main/java/com/balthazargronon/RCTZeroconf/ZeroconfReactPackage.java
++++ b/node_modules/react-native-zeroconf/android/src/main/java/com/balthazargronon/RCTZeroconf/ZeroconfReactPackage.java
+@@ -1,7 +1,6 @@
+ package com.balthazargronon.RCTZeroconf;
+
+ import com.facebook.react.ReactPackage;
+-import com.facebook.react.bridge.JavaScriptModule;
+ import com.facebook.react.bridge.NativeModule;
+ import com.facebook.react.bridge.ReactApplicationContext;
+ import com.facebook.react.uimanager.ViewManager;
+@@ -20,11 +19,6 @@ public class ZeroconfReactPackage implements ReactPackage {
+         return new ArrayList<>();
+     }
+
+-    // Deprecated RN 0.47
+-    public List<Class<? extends JavaScriptModule>> createJSModules() {
+-        return new ArrayList<>();
+-    }
+-
+     @Override
+     public List<NativeModule> createNativeModules(ReactApplicationContext reactContext) {
+         List<NativeModule> modules = new ArrayList<>();

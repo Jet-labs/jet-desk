@@ -1,12 +1,14 @@
 {
   "name": "daemon",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "main": "index.js",
   "scripts": {
     "start": "nodemon --watch src -e ts,js,json --exec tsx src/index.ts",
     "build": "tsc",
-    "build:exe": "tsc && caxa --input \".\" --output \"JetDeskDaemon.exe\" -- \"{{caxa}}/node_modules/.bin/node\" \"{{caxa}}/dist/index.js\"",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build:exe": "tsc && caxa --input \".\" --output \"JetDeskDaemon.exe\" --exclude \"JetDeskDaemon.exe\" \"*.log\" -- \"{{caxa}}/node_modules/.bin/node\" \"{{caxa}}/dist/index.js\"",
+    "typecheck": "tsc --noEmit",
+    "test:smoke": "node ../scripts/smoke-test.mjs",
+    "test": "npm run typecheck"
   },
   "author": "",
   "license": "ISC",
@@ -19,6 +21,7 @@
     "node-forge": "^1.4.0",
     "qrcode": "^1.5.4",
     "screenshot-desktop": "^1.15.3",
+    "sharp": "^0.34.5",
     "systray2": "^2.1.4",
     "wol": "^1.0.7",
     "ws": "^8.20.0"
@@ -34,7 +37,6 @@
     "@types/ws": "^8.18.1",
     "caxa": "^3.0.1",
     "nodemon": "^3.1.14",
-    "sharp": "^0.34.5",
     "tsx": "^4.21.0",
     "typescript": "^6.0.2"
   }

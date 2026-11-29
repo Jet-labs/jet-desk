@@ -38,9 +38,9 @@ export default function CustomRemoteView() {
   const fetchRemote = useCallback(() => {
     if (!activeDevice?.ip) return;
     
-    const unsub = connectionManager.on('remote.config.pull.response', (msg) => {
+    const unsub = connectionManager.on(MSG.REMOTE_CONFIG_PULL_RESPONSE, (msg) => {
       const data = msg.payload;
-      if (Array.isArray(data.remotes)) {
+      if (Array.isArray(data?.remotes)) {
         const found = (data.remotes as CustomRemoteConfig[]).find(r => r.id === id);
         if (found) {
           setRemote({
@@ -55,8 +55,9 @@ export default function CustomRemoteView() {
       setLoading(false);
     });
 
-    connectionManager.send('remote.config.pull', {});
-    return () => unsub();
+    connectionManager.send(MSG.REMOTE_CONFIG_PULL, {});
+    const timeout = setTimeout(() => setLoading(false), 6000);
+    return () => { clearTimeout(timeout); unsub(); };
   }, [id, activeDevice?.ip]);
 
   useEffect(() => {
@@ -66,11 +67,19 @@ export default function CustomRemoteView() {
 
   const handleButtonPress = useCallback((button: RemoteButton) => {
     if (!remote) return;
-    connectionManager.send(MSG.REMOTE_ACTION, {
+    const send = () => connectionManager.send(MSG.REMOTE_ACTION, {
       remoteId: remote.id,
       actionId: button.action,
       value: JSON.stringify(button.payload),
     });
+    if (['system.shutdown', 'system.restart', 'system.sleep'].includes(button.action)) {
+      Alert.alert('Confirm action', `Send "${button.label}" to the PC?`, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Continue', style: 'destructive', onPress: send },
+      ]);
+      return;
+    }
+    send();
   }, [remote]);
 
   const handleDelete = () => {
@@ -83,7 +92,7 @@ export default function CustomRemoteView() {
           text: 'Delete', 
           style: 'destructive',
           onPress: () => {
-             connectionManager.send('remote.config.delete', { id });
+             connectionManager.send(MSG.REMOTE_CONFIG_DELETE, { id });
              router.back();
           }
         },
@@ -140,7 +149,7 @@ export default function CustomRemoteView() {
 
       {/* Settings Dropdown/Overlay */}
       {showSettings && (
-        <View style={styles.settingsMenu}>
+        <View style={[styles.settingsMenu, { top: insets.top + 60 }]}>
           <TouchableOpacity 
             style={styles.menuItem}
             onPress={() => {

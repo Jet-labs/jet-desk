@@ -3,29 +3,32 @@
  */
 
 import React, { useEffect } from 'react';
-import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useFonts, Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold, Inter_800ExtraBold } from '@expo-google-fonts/inter';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'react-native-reanimated';
 
 import { ErrorBoundary } from '../src/components/ErrorBoundary';
 import { PermissionsProvider } from '../src/contexts/PermissionsContext';
 import { ConnectivityProvider } from '../src/contexts/ConnectivityContext';
+import { ToastProvider } from '../src/components/ui/Toast';
 import { useDeviceStore } from '../src/store/deviceStore';
+import { useSettingsStore } from '../src/store/settingsStore';
 import { Theme } from '../src/constants/theme';
 
 function AppContent() {
   const loadDevices = useDeviceStore(s => s.loadDevices);
+  const loadSettings = useSettingsStore(s => s.load);
 
   useEffect(() => {
     loadDevices();
-  }, []);
+    loadSettings();
+  }, [loadDevices, loadSettings]);
 
   return (
     <PermissionsProvider>
       <ConnectivityProvider>
+        <ToastProvider>
         <Stack
           screenOptions={{
             headerShown: false,
@@ -55,37 +58,18 @@ function AppContent() {
               gestureEnabled: false,
             }}
           />
-          <Stack.Screen
-            name="remote-editor"
-            options={{
-              presentation: 'modal',
-              animation: 'slide_from_bottom',
-            }}
-          />
         </Stack>
         <StatusBar style="light" />
+        </ToastProvider>
       </ConnectivityProvider>
     </PermissionsProvider>
   );
 }
 
 export default function RootLayout() {
-  const [fontsLoaded] = useFonts({
-    Inter_400Regular,
-    Inter_500Medium,
-    Inter_600SemiBold,
-    Inter_700Bold,
-    Inter_800ExtraBold,
-  });
-
-  if (!fontsLoaded) {
-    return (
-      <View style={styles.loading}>
-        <ActivityIndicator color={Theme.colors.accent} size="large" />
-      </View>
-    );
-  }
-
+  // Intentionally do not gate the UI on remote font downloads. The previous
+  // blocking `useFonts` splash could hang forever if an asset was missing and
+  // wasted startup time on every launch. The design system uses system fonts.
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <ErrorBoundary>
@@ -94,12 +78,3 @@ export default function RootLayout() {
     </GestureHandlerRootView>
   );
 }
-
-const styles = StyleSheet.create({
-  loading: {
-    flex: 1,
-    backgroundColor: Theme.colors.background,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-});

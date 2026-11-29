@@ -1,6 +1,7 @@
 import React, { useCallback, useState } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Alert, Dimensions } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
+import * as Linking from 'expo-linking';
 import { CameraView } from 'expo-camera';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Camera, X } from 'lucide-react-native';
@@ -26,24 +27,33 @@ export default function ScannerScreen() {
   const handleBarCodeScanned = useCallback(({ data }: { data: string }) => {
     if (scannedData) return;
     try {
-      let payload: any;
-      if (data.startsWith('jetdesk://pair?data=')) {
-        const urlParts = data.split('data=');
-        if (urlParts[1]) {
-          payload = JSON.parse(decodeURIComponent(urlParts[1]));
-        }
-      } else if (data.startsWith('jetdesk://')) {
-        const rest = data.replace('jetdesk://', '');
-        try {
-          payload = JSON.parse(decodeURIComponent(rest));
-        } catch {
-          payload = JSON.parse(rest);
+      const value = data.trim();
+      let payload: any = null;
+
+      // Supported encodings:
+      //   jetdesk://pair?data=<url-encoded JSON>
+      //   app://pair?data=...
+      //   https://host/pair?data=...
+      //   raw JSON (older codes)
+      if (/^(jetdesk|app|https?):\/\//i.test(value)) {
+        const parsedLink = Linking.parse(value);
+        const rawParam = parsedLink.queryParams?.data;
+        const encoded = typeof rawParam === 'string' ? rawParam : null;
+        if (encoded) {
+          try {
+            payload = JSON.parse(encoded);
+          } catch {
+            payload = JSON.parse(decodeURIComponent(encoded));
+          }
+        } else {
+          const rest = value.replace(/^[a-z]+:\/\//i, '');
+          try { payload = JSON.parse(decodeURIComponent(rest)); } catch { payload = JSON.parse(rest); }
         }
       } else {
-        payload = JSON.parse(data);
+        payload = JSON.parse(value);
       }
 
-      const { ip, fingerprint, hostname, pin } = payload || {};
+      const { ip, fingerprint, hostname, pin, pairingId } = payload || {};
       if (ip && fingerprint) {
         setScannedData({ ip, fingerprint, hostname: hostname || 'Unknown PC', pin });
         router.push({
@@ -53,6 +63,7 @@ export default function ScannerScreen() {
             fingerprint,
             hostname: hostname || 'Unknown PC',
             ...(pin ? { pin } : {}),
+            ...(pairingId ? { pairingId } : {}),
           },
         });
       } else {

@@ -1,82 +1,124 @@
 import tls from 'tls';
+import os from 'os';
+import { StringDecoder } from 'node:string_decoder';
 import { TlsCredentials } from '../security/tls.js';
-import { createConnection, removeConnection, checkRateLimit, getConnections } from '../security/auth.js';
-import { createPairingSession } from '../security/pairing.js';
-import { handleMessage, send } from './message-handler.js';
+import {
+  createConnection, removeConnection, getAuthenticatedConnections,
+} from '../security/auth.js';
+import { createConnectionSession } from '../security/pairing.js';
+import { handleMessage, send } from '../protocol/router.js';
 import { makeMessage } from '../types/protocol.js';
 import { config } from '../config/index.js';
+import { screenStreams } from '../features/screen.handlers.js';
+import { inputReleaseAll } from '../input/index.js';
+import { killProcessesForConnection } from '../system/shell.js';
+import { stopTelemetry } from '../system/telemetry.js';
 
-// ─── TLS server ───────────────────────────────────────────────────────────────
+export { broadcastToAuthenticated } from '../security/auth.js';
+
+// ─── TLS server ──────────────────────────────────────────────────────────────
 
 export function startTlsServer(creds: TlsCredentials): tls.Server {
-  const port = config.get('wsPort'); // Reusing the same port parameter
+  const port = config.get('wsPort');
 
   const server = tls.createServer({
     cert: creds.cert,
-    key:  creds.key,
+    key: creds.key,
+    minVersion: 'TLSv1.2',
   });
 
   server.on('secureConnection', (socket: tls.TLSSocket) => {
     const remoteIp = socket.remoteAddress || 'unknown';
     const ctx = createConnection(socket, remoteIp);
 
-    // Disable Nagle — send packets immediately for low-latency input
+    // Disable Nagle — send packets immediately for low-latency input.
     socket.setNoDelay(true);
 
     console.log(`[TLS] Connection from ${remoteIp} (${ctx.id})`);
 
-    // Send pairing challenge immediately on connect
-    const session = createPairingSession(creds.fingerprint);
+    const session = createConnectionSession(creds.fingerprint);
     send(ctx, makeMessage('pairing.challenge', {
-      nonce:           session.nonce,
+      nonce: session.nonce,
       certFingerprint: creds.fingerprint,
+      fingerprint: creds.fingerprint.replace(/:/g, '').toLowerCase(),
+      server: {
+        hostname: os.hostname(),
+        daemonVersion: config.get('daemonVersion'),
+        protocolVersion: 1,
+      },
+      expiresAt: session.expiresAt,
     }));
 
+    // A UTF-8 code point may be split across TCP chunks. Decode incrementally
+    // instead of calling toString() per chunk, which would insert U+FFFD in
+    // the middle of non-ASCII clipboard/typing payloads.
+    const decoder = new StringDecoder('utf8');
     let buffer = '';
 
-    socket.on('data', async (data) => {
-      // Chunk incoming lines
-      buffer += data.toString('utf-8');
+    socket.on('data', (data) => {
+      buffer += decoder.write(data);
+
+      // Defensive framing limit: a client must never be able to grow the
+      // receive buffer without bound by omitting a newline.
+      if (buffer.length > 4 * 1024 * 1024) {
+        console.warn(`[TLS] Dropping ${ctx.id}: message frame exceeded 4 MiB`);
+        socket.destroy();
+        return;
+      }
+
       const lines = buffer.split('\n');
-      
-      // Last element is either the incomplete chunk or an empty string, keep it in buffer
       buffer = lines.pop() || '';
 
       for (const line of lines) {
         if (!line.trim()) continue;
-
-        // Rate limiting
-        if (!checkRateLimit(remoteIp)) {
-          console.warn(`[TLS] Rate limit exceeded for ${remoteIp}`);
-          socket.destroy();
-          return;
-        }
-
-        try {
-          await handleMessage(ctx, line, creds.fingerprint);
-        } catch (e) {
-          console.error(`[TLS] Error handling message from ${ctx.id}:`, e);
-        }
+        // handleMessage is intentionally awaited sequentially per connection so
+        // input ordering is preserved.
+        void handleMessage(ctx, line, creds.fingerprint).catch(error => {
+          console.error(`[TLS] Error handling message from ${ctx.id}:`, error);
+        });
       }
     });
 
     socket.on('close', () => {
       console.log(`[TLS] Connection closed: ${ctx.id}`);
       removeConnection(ctx.id);
-      import('./message-handler.js').then(({ screenStreams }) => {
-        if (screenStreams && screenStreams.has(ctx.id)) {
-          screenStreams.delete(ctx.id);
-        }
-      }).catch(() => {});
+      screenStreams.delete(ctx.id);
+      stopTelemetry(ctx);
+      killProcessesForConnection(ctx.id);
+      if (getAuthenticatedConnections().length === 0) inputReleaseAll();
     });
 
-    socket.on('error', (err) => {
-      // Expecting ECONNRESET sometimes when phones forcefully disconnect
-      console.error(`[TLS] Error on ${ctx.id}:`, err.message);
+    socket.on('error', (error) => {
+      // ECONNRESET is normal when a phone is killed or loses Wi-Fi.
+      if ((error as NodeJS.ErrnoException).code !== 'ECONNRESET') {
+        console.warn(`[TLS] Socket error on ${ctx.id}:`, error.message);
+      }
     });
 
-    // Simple Heartbeat / Keep-alive config natively for TCP
     socket.setKeepAlive(true, 30_000);
+
+    // Drop abandoned pre-auth sockets. Authenticated sessions reset this
+    // timeout with every 8-second heartbeat.
+    socket.setTimeout(5 * 60_000, () => {
+      if (ctx.authState !== 'authenticated') {
+        console.warn(`[TLS] Closing idle unauthenticated socket ${ctx.id}`);
+        socket.destroy();
+      }
+    });
+  });
+
+  server.on('tlsClientError', (error, socket) => {
+    console.warn(`[TLS] Handshake failed from ${socket.remoteAddress}:`, error.message);
+  });
+
+  server.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code === 'EADDRINUSE') {
+      console.error(`[TLS] Port ${port} is already in use. Another JetDesk instance may be running.`);
+      // Exit code 2 tells the watchdog not to restart this losing instance.
+      setTimeout(() => process.exit(2), 150);
+      return;
+    }
+    console.error('[TLS] Server error:', error);
   });
 
   server.listen(port, '0.0.0.0', () => {
@@ -84,17 +126,4 @@ export function startTlsServer(creds: TlsCredentials): tls.Server {
   });
 
   return server;
-}
-
-// ─── Broadcast to all authenticated connections ───────────────────────────────
-
-export function broadcastToAuthenticated(msgJson: string): void {
-  const connections = getConnections();
-  const payload = msgJson + '\n';
-  
-  connections.forEach(ctx => {
-    if (ctx.authState === 'authenticated' && !ctx.socket.destroyed) {
-      ctx.socket.write(payload);
-    }
-  });
 }

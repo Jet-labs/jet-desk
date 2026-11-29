@@ -61,17 +61,21 @@ function buildUnicodeInput(charCode: number, flags: number): Buffer {
   return buf;
 }
 
+let lastSendWarning = 0;
+
 function send(inputs: Buffer[]): void {
   if (!SendInput) throw new Error('Keyboard not initialized');
-  
+  if (inputs.length === 0) return;
+
   const combined = Buffer.concat(inputs);
-  console.log("ready for sending input",inputs,combined, INPUT_SIZE)
   const result = SendInput(inputs.length, combined, INPUT_SIZE);
-  
-  if (result !== inputs.length) {
-    console.error(`[Keyboard] SendInput failed. Expected ${inputs.length} inputs, got ${result}. Last error: ${process.platform === 'win32' ? 'See Windows event logs or check privileges.' : 'N/A'}`);
-  } else {
-    // console.log(`[Keyboard] SendInput success: ${result} events dispatched`);
+
+  if (result !== inputs.length && Date.now() - lastSendWarning > 5000) {
+    lastSendWarning = Date.now();
+    console.error(
+      `[Keyboard] SendInput failed. Expected ${inputs.length} inputs, got ${result}. ` +
+      'Check that the target desktop is interactive (not a locked/secure desktop).',
+    );
   }
 }
 
@@ -119,14 +123,24 @@ export function sendShortcut(keys: string[]): void {
   send(inputs);
 }
 
-/** Type a string using unicode events (handles all characters including emoji) */
+/**
+ * Type a string using unicode events (handles all characters including emoji).
+ *
+ * `for...of` iterates code points, so `charCodeAt(0)` is always a BMP unit.
+ * Use `codePointAt(0)` and encode non-BMP characters as UTF-16 surrogate pairs.
+ */
 export function typeString(text: string): void {
   const inputs: Buffer[] = [];
   for (const char of text) {
-    const code = char.charCodeAt(0);
-    if (code > 0xFFFF) {
-      // Surrogate pair for characters outside BMP (e.g. emoji)
-      const cp = char.codePointAt(0)! - 0x10000;
+    if (char === '\n') {
+      if (inputs.length) { send(inputs.splice(0, inputs.length)); }
+      keyTap('enter');
+      continue;
+    }
+    if (char === '\r') continue;
+    const codePoint = char.codePointAt(0)!;
+    if (codePoint > 0xFFFF) {
+      const cp = codePoint - 0x10000;
       const hi = 0xD800 + (cp >> 10);
       const lo = 0xDC00 + (cp & 0x3FF);
       inputs.push(buildUnicodeInput(hi, 0));
@@ -134,8 +148,8 @@ export function typeString(text: string): void {
       inputs.push(buildUnicodeInput(lo, 0));
       inputs.push(buildUnicodeInput(lo, KEYEVENTF_KEYUP));
     } else {
-      inputs.push(buildUnicodeInput(code, 0));
-      inputs.push(buildUnicodeInput(code, KEYEVENTF_KEYUP));
+      inputs.push(buildUnicodeInput(codePoint, 0));
+      inputs.push(buildUnicodeInput(codePoint, KEYEVENTF_KEYUP));
     }
     // Batch in chunks to avoid oversized SendInput calls
     if (inputs.length >= 100) {

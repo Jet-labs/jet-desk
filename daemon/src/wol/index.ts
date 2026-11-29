@@ -13,6 +13,11 @@ export function sendWol(mac: string, broadcast = '255.255.255.255', port = 9): v
   const magic = buildMagicPacket(macBytes);
   const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
 
+  socket.once('error', (error) => {
+    console.error('[WOL] Socket error:', error);
+    try { socket.close(); } catch { /* ignore */ }
+  });
+
   socket.once('listening', () => {
     socket.setBroadcast(true);
     socket.send(magic, 0, magic.length, port, broadcast, (err) => {

@@ -6,7 +6,7 @@
  *   Manual / no PIN        → shows 6-digit PIN input
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   View,
   Text,
@@ -19,6 +19,7 @@ import {
   Platform,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
+import * as Linking from 'expo-linking';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X, Monitor } from 'lucide-react-native';
 
@@ -34,7 +35,9 @@ export default function PairScreen() {
     fingerprint: string;
     hostname: string;
     pin?: string;
+    pairingId?: string;
     manual?: string;
+    data?: string;
   }>();
 
   const [pin, setPin]             = useState('');
@@ -43,22 +46,75 @@ export default function PairScreen() {
   const didConnect   = useRef(false);
   const didAutoPair  = useRef(false);
 
-  const { connect, pair, status, challengeReady } = useConnectivity();
-  const { addDevice, setActiveDevice }            = useDeviceStore();
+  const {
+    connect, pair, status, challengeReady, challengeFingerprint, challengeHostname,
+    cancelConnect, errorMessage, errorCode,
+  } = useConnectivity();
+  const { addDevice, setActiveDevice, updateDevice, getActiveDevice } = useDeviceStore();
 
-  const { ip, fingerprint, hostname } = params;
-  const qrPin = params.pin;
-
-  // Auto-connect on mount (once)
-  useEffect(() => {
-    if (ip && fingerprint && !didConnect.current) {
-      didConnect.current = true;
-      const deviceId = fingerprint;
-      addDevice({ id: deviceId, hostname: hostname || 'Unknown PC', ip, pin: '', certFingerprint: fingerprint });
-      setActiveDevice(deviceId);
-      setTimeout(() => connect(deviceId), 300);
+  // Support both the in-app scanner and external `jetdesk://pair?data=...`
+  // deep links opened from a camera/QR app.
+  const deepLink = useMemo(() => {
+    if (!params.data) return null;
+    try {
+      let raw = decodeURIComponent(params.data);
+      if (!raw.trim().startsWith('{')) {
+        const parsedLink = Linking.parse(raw);
+        const linked = parsedLink.queryParams?.data;
+        if (typeof linked === 'string') raw = linked;
+      }
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } catch {
+      return null;
     }
-  }, [ip, fingerprint]);
+  }, [params.data]);
+
+  const ip = params.ip || deepLink?.ip || '';
+  const linkFingerprint = params.fingerprint || deepLink?.fingerprint || '';
+  const linkHostname = params.hostname || deepLink?.hostname || ip;
+  const linkPin = params.pin || deepLink?.pin;
+  const linkPairingId = params.pairingId || deepLink?.pairingId;
+
+  const [localFingerprint, setLocalFingerprint] = useState(linkFingerprint);
+  const [localHostname, setLocalHostname] = useState(linkHostname);
+  const [activePairingId, setActivePairingId] = useState<string | undefined>(linkPairingId);
+  const qrPin = linkPin;
+
+  // Auto-connect on mount (once). Manual entry has no fingerprint yet, so use
+  // a temporary IP-based id; ConnectionManager migrates it after the TLS
+  // challenge reveals the real certificate fingerprint.
+  useEffect(() => {
+    if (ip && !didConnect.current) {
+      didConnect.current = true;
+      const deviceId = linkFingerprint || `ip:${ip}`;
+      addDevice({
+        id: deviceId,
+        hostname: linkHostname || ip,
+        ip,
+        certFingerprint: linkFingerprint,
+        pairingId: linkPairingId,
+      });
+      setActiveDevice(deviceId);
+      setTimeout(() => connect(deviceId), 250);
+    }
+  }, [ip, linkFingerprint, linkHostname, linkPairingId]);
+
+  // The challenge carries the authoritative hostname/fingerprint.
+  useEffect(() => {
+    const active = getActiveDevice();
+    if (!active) return;
+    const patch: any = {};
+    if (challengeFingerprint) {
+      patch.certFingerprint = challengeFingerprint;
+      setLocalFingerprint(challengeFingerprint);
+    }
+    if (challengeHostname) {
+      patch.hostname = challengeHostname;
+      setLocalHostname(challengeHostname);
+    }
+    if (Object.keys(patch).length) updateDevice(active.id, patch);
+  }, [challengeFingerprint, challengeHostname]);
 
   // Auto-pair when QR includes PIN and challenge is ready
   useEffect(() => {
@@ -71,19 +127,68 @@ export default function PairScreen() {
 
   // Navigate on success
   useEffect(() => {
-    if (status === 'connected') router.replace('/remote' as any);
+    if (status === 'connected') router.replace('/remote/home' as any);
   }, [status]);
+
+  const handleClose = () => {
+    cancelConnect();
+    setAutoPairing(false);
+    router.back();
+  };
+
+  const handleCancelAttempt = () => {
+    cancelConnect();
+    setIsPairing(false);
+    setAutoPairing(false);
+    didConnect.current = false;
+    didAutoPair.current = false;
+  };
+
+  const handleRetry = () => {
+    const deviceId = activeDeviceId();
+    cancelConnect();
+    setIsPairing(false);
+    setAutoPairing(false);
+    didAutoPair.current = false;
+    setTimeout(() => connect(deviceId), 300);
+  };
+
+  // Abort a pending attempt if the screen unmounts without connecting
+  // (e.g. system back gesture). Success navigates to /remote first, so a
+  // connected status must NOT be cancelled here.
+  const statusRef = useRef(status);
+  statusRef.current = status;
+  const cancelRef = useRef(cancelConnect);
+  cancelRef.current = cancelConnect;
+  useEffect(() => {
+    return () => {
+      if (statusRef.current !== 'connected') {
+        cancelRef.current();
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const activeDeviceId = () => getActiveDevice()?.id || localFingerprint || `ip:${ip}`;
 
   const handleAutoPair = async (autoPin: string) => {
     setIsPairing(true);
     try {
-      await pair({ deviceId: fingerprint, deviceName: `Phone-${Date.now().toString(36)}`, pin: autoPin });
-      useDeviceStore.getState().updateDevice(fingerprint, { pin: autoPin });
+      await pair({
+        deviceName: `Phone-${Date.now().toString(36)}`,
+        pin: autoPin,
+        pairingId: activePairingId,
+      });
     } catch (error: any) {
       const reason = typeof error === 'string' ? error : error?.message || 'Pairing failed';
+      // An expired QR invite must not block manual PIN entry. Clear it on the
+      // device and fall back to the legacy one-time PIN.
+      setActivePairingId(undefined);
+      const active = getActiveDevice();
+      if (active) updateDevice(active.id, { pairingId: undefined });
       setAutoPairing(false);
       didAutoPair.current = false;
-      Alert.alert('Auto-pair Failed', reason + '\nPlease enter the PIN manually.');
+      Alert.alert('Auto-pair failed', reason + '\nEnter the 6-digit PIN from the PC console instead.');
     } finally {
       setIsPairing(false);
     }
@@ -100,11 +205,18 @@ export default function PairScreen() {
     }
     setIsPairing(true);
     try {
-      await pair({ deviceId: fingerprint, deviceName: `Phone-${Date.now().toString(36)}`, pin });
-      useDeviceStore.getState().updateDevice(fingerprint, { pin });
+      await pair({
+        deviceName: `Phone-${Date.now().toString(36)}`,
+        pin,
+        pairingId: activePairingId,
+      });
     } catch (error: any) {
       const reason = typeof error === 'string' ? error : error?.message || 'Pairing failed';
-      Alert.alert('Pairing Failed', reason);
+      // Do not keep retrying an expired QR invite.
+      setActivePairingId(undefined);
+      const active = getActiveDevice();
+      if (active) updateDevice(active.id, { pairingId: undefined });
+      Alert.alert('Pairing failed', reason);
     } finally {
       setIsPairing(false);
     }
@@ -116,10 +228,15 @@ export default function PairScreen() {
       <View style={styles.autoPairRoot}>
         <ActivityIndicator color={Theme.colors.accent} size="large" />
         <Text style={styles.autoPairTitle}>Pairing…</Text>
-        <Text style={styles.autoPairSub}>{hostname || ip}</Text>
+        <Text style={styles.autoPairSub}>{localHostname || ip}</Text>
+        <TouchableOpacity style={styles.cancelGhostBtn} onPress={handleCancelAttempt} activeOpacity={0.7}>
+          <Text style={styles.cancelGhostBtnText}>Cancel</Text>
+        </TouchableOpacity>
       </View>
     );
   }
+
+  const isConnecting = status === 'connecting' || status === 'authenticating' || status === 'reconnecting';
 
   // ── Status indicator color ─────────────────────────────────────────
   const dotColor =
@@ -135,7 +252,7 @@ export default function PairScreen() {
       <View style={[styles.content, { paddingTop: insets.top + 16 }]}>
 
         {/* Close */}
-        <TouchableOpacity style={styles.closeBtn} onPress={() => router.back()} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
+        <TouchableOpacity style={styles.closeBtn} onPress={handleClose} hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}>
           <X size={16} color={Theme.colors.textSecondary} strokeWidth={2.5} />
         </TouchableOpacity>
 
@@ -151,7 +268,7 @@ export default function PairScreen() {
             <Monitor size={22} color={Theme.colors.textSecondary} strokeWidth={2} />
           </View>
           <View style={styles.deviceTextCol}>
-            <Text style={styles.deviceName}>{hostname || 'Unknown PC'}</Text>
+            <Text style={styles.deviceName}>{localHostname || 'Unknown PC'}</Text>
             <Text style={styles.deviceIp}>{ip || ''}</Text>
           </View>
           <View style={[styles.statusDot, { backgroundColor: dotColor }]} />
@@ -187,11 +304,28 @@ export default function PairScreen() {
           }
         </TouchableOpacity>
 
+        {/* Cancel attempt */}
+        {isConnecting && !isPairing && (
+          <TouchableOpacity style={styles.cancelGhostBtn} onPress={handleCancelAttempt} activeOpacity={0.7}>
+            <Text style={styles.cancelGhostBtnText}>Cancel</Text>
+          </TouchableOpacity>
+        )}
+
         {/* Status hints */}
         {status === 'connecting'                 && <Text style={styles.hint}>Establishing connection…</Text>}
         {status === 'authenticating' && !challengeReady && <Text style={styles.hint}>Waiting for handshake…</Text>}
         {challengeReady              && <Text style={[styles.hint, styles.hintSuccess]}>Ready — enter the PIN</Text>}
-        {status === 'error'          && <Text style={[styles.hint, styles.hintError]}>Connection error. Check IP and try again.</Text>}
+        {status === 'error'          && <Text style={[styles.hint, styles.hintError]}>{errorMessage || 'Connection error. Check IP and try again.'}</Text>}
+        {status === 'error'          && errorCode === 'CERT_MISMATCH' && (
+          <Text style={[styles.hint, styles.hintError]}>
+            If you reinstalled JetDesk on the PC, remove the saved device and pair again.
+          </Text>
+        )}
+        {status === 'error'          && !challengeReady && (
+          <TouchableOpacity style={styles.cancelGhostBtn} onPress={handleRetry} activeOpacity={0.7}>
+            <Text style={styles.cancelGhostBtnText}>Retry connection</Text>
+          </TouchableOpacity>
+        )}
 
       </View>
     </KeyboardAvoidingView>
@@ -342,6 +476,23 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontSize: Theme.fontSize.body,
     fontWeight: Theme.fontWeight.bold,
+  },
+
+  // Cancel attempt
+  cancelGhostBtn: {
+    height: 48,
+    borderRadius: Theme.radius.lg,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: Theme.spacing.lg,
+    borderWidth: 1,
+    borderColor: Theme.colors.borderLight,
+    backgroundColor: Theme.colors.surface,
+  },
+  cancelGhostBtnText: {
+    color: Theme.colors.textSecondary,
+    fontSize: Theme.fontSize.body,
+    fontWeight: Theme.fontWeight.semiBold,
   },
 
   // Status hints

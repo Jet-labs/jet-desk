@@ -8,6 +8,7 @@ import { Theme } from '../../../../src/constants/theme';
 import { useDeviceStore } from '../../../../src/store/deviceStore';
 import { CustomRemoteConfig } from '../../../../src/constants/remotes';
 import { connectionManager } from '../../../../src/network/ConnectionManager';
+import { MSG } from '../../../../src/network/protocol';
 import { CustomRemoteUpdationForm } from '../../../../src/components/Remotes/CustomRemoteUpdationForm';
 
 export default function RemoteEditor() {
@@ -23,7 +24,7 @@ export default function RemoteEditor() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const unsub = connectionManager.on('remote.config.pull.response', (msg) => {
+    const unsub = connectionManager.on(MSG.REMOTE_CONFIG_PULL_RESPONSE, (msg) => {
       const data = msg.payload;
       const found = data.remotes?.find((r: CustomRemoteConfig) => r.id === id);
       if (found) setRemote(found);
@@ -33,18 +34,30 @@ export default function RemoteEditor() {
     const fetchRemote = () => {
       if (!activeDevice?.ip || !activeDevice?.sessionToken) return;
       setLoading(true);
-      connectionManager.send('remote.config.pull', {});
+      connectionManager.send(MSG.REMOTE_CONFIG_PULL, {});
     };
 
     fetchRemote();
+    const timeout = setTimeout(() => setLoading(false), 6000);
 
-    return () => unsub();
+    return () => { clearTimeout(timeout); unsub(); };
   }, [id, activeDevice?.sessionToken]);
 
-  if (loading || !remote) {
+  if (loading) {
     return (
       <View style={styles.center}>
         <ActivityIndicator color={Theme.colors.accent} />
+      </View>
+    );
+  }
+
+  if (!remote) {
+    return (
+      <View style={styles.center}>
+        <Text style={styles.errorText}>Remote not found</Text>
+        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+          <Text style={styles.backBtnText}>Go back</Text>
+        </TouchableOpacity>
       </View>
     );
   }
@@ -86,6 +99,22 @@ const styles = StyleSheet.create({
     backgroundColor: Theme.colors.background,
     justifyContent: 'center',
     alignItems: 'center',
+    gap: Theme.spacing.md,
+  },
+  errorText: {
+    color: Theme.colors.textSecondary,
+    fontSize: Theme.fontSize.body,
+  },
+  backBtn: {
+    paddingHorizontal: Theme.spacing.lg,
+    paddingVertical: Theme.spacing.sm,
+    borderRadius: Theme.radius.md,
+    backgroundColor: Theme.colors.accent,
+  },
+  backBtnText: {
+    color: '#171717',
+    fontSize: Theme.fontSize.sm,
+    fontWeight: Theme.fontWeight.semiBold,
   },
   root: {
     flex: 1,

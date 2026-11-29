@@ -15,6 +15,7 @@ const MOUSEEVENTF = {
   MIDDLEUP:    0x0040,
   WHEEL:       0x0800,
   HWHEEL:      0x1000,
+  VIRTUALDESK: 0x4000,
   ABSOLUTE:    0x8000,
 } as const;
 
@@ -42,8 +43,7 @@ export function initMouse(): boolean {
     GetCursorPos = user32.func('bool __stdcall GetCursorPos(uint8 *lpPoint)');
     SetCursorPos = user32.func('bool __stdcall SetCursorPos(int32 X, int32 Y)');
 
-    const kernel32 = koffi.load('user32.dll');
-    GetSystemMetrics = kernel32.func('int32 __stdcall GetSystemMetrics(int32 nIndex)');
+    GetSystemMetrics = user32.func('int32 __stdcall GetSystemMetrics(int32 nIndex)');
 
     console.log('[Mouse] Win32 mouse initialized via koffi');
     return true;
@@ -68,10 +68,17 @@ function buildMouseInput(dx: number, dy: number, flags: number, mouseData = 0): 
   return buf;
 }
 
+let lastSendWarning = 0;
+
 function sendInputs(inputs: Buffer[]): void {
   if (!SendInput) throw new Error('Mouse not initialized');
+  if (inputs.length === 0) return;
   const combined = Buffer.concat(inputs);
-  SendInput(inputs.length, combined, INPUT_SIZE);
+  const result = SendInput(inputs.length, combined, INPUT_SIZE);
+  if (result !== inputs.length && Date.now() - lastSendWarning > 5000) {
+    lastSendWarning = Date.now();
+    console.warn(`[Mouse] SendInput accepted ${result}/${inputs.length} events (desktop may be locked)`);
+  }
 }
 
 // ─── Public API ───────────────────────────────────────────────────────────────
@@ -107,14 +114,39 @@ export function moveMouse(dx: number, dy: number): void {
   startFlushTimer();
 }
 
-/** Move mouse to absolute screen coordinates */
+/**
+ * Move the mouse to absolute virtual-desktop coordinates.
+ *
+ * The old implementation used only the primary monitor and omitted
+ * MOUSEEVENTF_VIRTUALDESK, so taps on a secondary display landed on the wrong
+ * place. Coordinates are still expressed relative to the virtual desktop's
+ * top-left corner (which may be negative on multi-monitor setups).
+ */
 export function moveMouseAbsolute(x: number, y: number): void {
-  const SM_CXSCREEN = 0, SM_CYSCREEN = 1;
-  const screenW = GetSystemMetrics!(SM_CXSCREEN) || 1920;
-  const screenH = GetSystemMetrics!(SM_CYSCREEN) || 1080;
-  const nx = Math.round((x / screenW) * 65535);
-  const ny = Math.round((y / screenH) * 65535);
-  sendInputs([buildMouseInput(nx, ny, MOUSEEVENTF.MOVE | MOUSEEVENTF.ABSOLUTE)]);
+  const SM_XVIRTUALSCREEN = 76;
+  const SM_YVIRTUALSCREEN = 77;
+  const SM_CXVIRTUALSCREEN = 78;
+  const SM_CYVIRTUALSCREEN = 79;
+
+  const left = GetSystemMetrics?.(SM_XVIRTUALSCREEN) ?? 0;
+  const top = GetSystemMetrics?.(SM_YVIRTUALSCREEN) ?? 0;
+  const width = GetSystemMetrics?.(SM_CXVIRTUALSCREEN) || GetSystemMetrics?.(0) || 1920;
+  const height = GetSystemMetrics?.(SM_CYVIRTUALSCREEN) || GetSystemMetrics?.(1) || 1080;
+
+  const nx = Math.round(((x - left) / width) * 65535);
+  const ny = Math.round(((y - top) / height) * 65535);
+
+  sendInputs([buildMouseInput(nx, ny, MOUSEEVENTF.MOVE | MOUSEEVENTF.ABSOLUTE | MOUSEEVENTF.VIRTUALDESK)]);
+}
+
+/** Virtual desktop bounds, used by the screen module for tap mapping. */
+export function getVirtualScreenBounds(): { x: number; y: number; width: number; height: number } {
+  if (!GetSystemMetrics) return { x: 0, y: 0, width: 1920, height: 1080 };
+  const x = GetSystemMetrics(76);
+  const y = GetSystemMetrics(77);
+  const width = GetSystemMetrics(78) || GetSystemMetrics(0) || 1920;
+  const height = GetSystemMetrics(79) || GetSystemMetrics(1) || 1080;
+  return { x, y, width, height };
 }
 
 export type MouseButton = 'left' | 'right' | 'middle';

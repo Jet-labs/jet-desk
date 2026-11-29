@@ -48,7 +48,7 @@ const SIZE_OPTIONS = [
 // ─── Available keys (subset of VK codes user-facing) ────────────────────────
 
 const KEY_OPTIONS = [
-  'ctrl', 'alt', 'shift', 'win',
+  'ctrl', 'alt', 'shift', 'lwin',
   'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
   '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
   'enter', 'escape', 'tab', 'backspace', 'space', 'delete', 'insert',
@@ -68,9 +68,10 @@ interface ButtonConfigModalProps {
   button: RemoteButton | null;
   onSave: (button: RemoteButton) => void;
   onCancel: () => void;
+  onDelete?: () => void;
 }
 
-export function ButtonConfigModal({ visible, button, onSave, onCancel }: ButtonConfigModalProps) {
+export function ButtonConfigModal({ visible, button, onSave, onCancel, onDelete }: ButtonConfigModalProps) {
   const [label, setLabel]           = useState('');
   const [icon, setIcon]             = useState('');
   const [actionId, setActionId]     = useState<string>(ACTION_TYPES[0].id);
@@ -134,8 +135,8 @@ export function ButtonConfigModal({ visible, button, onSave, onCancel }: ButtonC
     if (currentAction.needsScroll) return { dx: Number(scrollDx), dy: Number(scrollDy) };
     if (currentAction.needsPath)   return { path: appPath };
     if (currentAction.needsCmd) {
-      const parts = shellCmd.trim().split(/\s+/);
-      return { cmd: parts[0], args: parts.slice(1) };
+      // Preserve the full command line, including quotes and pipes.
+      return { command: shellCmd.trim() };
     }
     return {};
   };
@@ -389,7 +390,7 @@ export function ButtonConfigModal({ visible, button, onSave, onCancel }: ButtonC
                   style={styles.input}
                   value={appPath}
                   onChangeText={setAppPath}
-                  placeholder="/Applications/Finder.app"
+                  placeholder="C:\Windows\System32\notepad.exe"
                   placeholderTextColor='#4d4d4d'
                   autoCapitalize="none"
                 />
@@ -452,6 +453,15 @@ export function ButtonConfigModal({ visible, button, onSave, onCancel }: ButtonC
             <TouchableOpacity style={styles.cancelFooterBtn} onPress={onCancel} activeOpacity={0.7}>
               <Text style={styles.cancelFooterText}>Cancel</Text>
             </TouchableOpacity>
+            {button && onDelete ? (
+              <TouchableOpacity
+                style={[styles.cancelFooterBtn, styles.deleteFooterBtn]}
+                onPress={onDelete}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.deleteFooterText}>Delete</Text>
+              </TouchableOpacity>
+            ) : null}
             <TouchableOpacity
               style={[styles.saveBtn, !label.trim() && styles.saveBtnDisabled]}
               onPress={handleSave}
@@ -755,6 +765,16 @@ const styles = StyleSheet.create({
   },
   cancelFooterText: {
     color: '#898989',
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  deleteFooterBtn: {
+    flex: 0.8,
+    borderColor: 'rgba(229,72,77,0.35)',
+    backgroundColor: 'rgba(229,72,77,0.08)',
+  },
+  deleteFooterText: {
+    color: '#e5484d',
     fontSize: 14,
     fontWeight: '500',
   },

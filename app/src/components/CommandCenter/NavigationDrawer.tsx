@@ -28,7 +28,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  Mouse, Music, Monitor, LayoutGrid, X, Power, Activity, AppWindow, Clipboard, Terminal as TerminalIcon, LucideIcon,
+  Mouse, Music, Monitor, LayoutGrid, X, Power, Activity, AppWindow, Clipboard,
+  Terminal as TerminalIcon, LucideIcon, Home, Keyboard, Settings,
 } from 'lucide-react-native';
 import { Theme } from '../../constants/theme';
 
@@ -42,15 +43,18 @@ export interface NavModule {
 }
 
 export const MODULES: NavModule[] = [
-  { key: 'mouse',  label: 'Mouse & Keyboard', Icon: Mouse,      description: 'Trackpad, clicks, keyboard input' },
-  { key: 'media',  label: 'Media Controls',   Icon: Music,      description: 'Volume, playback, transport' },
-  { key: 'screen', label: 'Screen Mirror',    Icon: Monitor,    description: 'Live screen stream & cast' },
-  { key: 'telemetry', label: 'System Monitor', Icon: Activity,  description: 'CPU, RAM, GPU, Network stats' },
-  { key: 'apps',      label: 'App Switcher',   Icon: AppWindow, description: 'Windows, focus, minimize, close' },
-  { key: 'clipboard', label: 'Clipboard Sync', Icon: Clipboard, description: 'Copy and paste text seamlessly' },
-  { key: 'terminal',  label: 'Terminal',        Icon: TerminalIcon,  description: 'Run predefined commands' },
-  { key: 'custom', label: 'Custom Remotes',   Icon: LayoutGrid, description: 'Shortcuts, presentations, system' },
-  { key: 'power',  label: 'Power & Session',  Icon: Power,      description: 'Lock, Sleep, Restart, Shutdown' },
+  { key: 'home',      label: 'Command Center', Icon: Home,       description: 'Favorites, quick actions, remotes' },
+  { key: 'mouse',     label: 'Trackpad',       Icon: Mouse,      description: 'Pointer, clicks, scroll, drag' },
+  { key: 'keyboard',  label: 'Keyboard',       Icon: Keyboard,   description: 'Type, modifiers, shortcuts, arrows' },
+  { key: 'media',     label: 'Media',          Icon: Music,      description: 'Volume, playback, transport' },
+  { key: 'apps',      label: 'Apps & Windows', Icon: AppWindow,  description: 'Launch apps, focus and close windows' },
+  { key: 'screen',    label: 'Screen',         Icon: Monitor,    description: 'Live view with tap-to-click' },
+  { key: 'clipboard', label: 'Clipboard',      Icon: Clipboard,  description: 'Two-way text sync' },
+  { key: 'custom',    label: 'Remotes',        Icon: LayoutGrid, description: 'Built-in and custom button layouts' },
+  { key: 'terminal',  label: 'Terminal',       Icon: TerminalIcon, description: 'Run allowed commands' },
+  { key: 'power',     label: 'Power',          Icon: Power,      description: 'Lock, sleep, restart, shutdown' },
+  { key: 'telemetry', label: 'System Monitor', Icon: Activity,   description: 'CPU, RAM, GPU, network' },
+  { key: 'settings',  label: 'Settings',       Icon: Settings,   description: 'Device, latency, stream preferences' },
 ];
 
 // ── Props ─────────────────────────────────────────────────────────────────────
@@ -227,7 +231,7 @@ export function NavigationDrawer({
 
         {/* Footer */}
         <View style={styles.drawerFooter}>
-          <Text style={styles.footerText}>v1.0.0</Text>
+          <Text style={styles.footerText}>v1.1.0 · local-first</Text>
         </View>
       </Animated.View>
     </View>

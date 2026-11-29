@@ -1,7 +1,7 @@
-import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Platform, Keyboard } from 'react-native';
-import BottomSheet, { BottomSheetView, BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
-import { Square, Play, Send, Keyboard as KeyboardIcon, Bookmark, BookmarkPlus, Trash2, ChevronUp } from 'lucide-react-native';
+import { Square, Play, Send, Keyboard as KeyboardIcon, Bookmark, BookmarkPlus, Trash2, Copy, Eraser } from 'lucide-react-native';
+import * as ExpoClipboard from 'expo-clipboard';
 import { useTerminalStore } from '../../src/store/terminalStore';
 
 import { useConnectivity } from '../../src/contexts/ConnectivityContext';
@@ -9,9 +9,11 @@ import { MSG } from '../../src/network/protocol';
 import { Theme } from '../../src/constants/theme';
 import { connectionManager } from '../../src/network/ConnectionManager';
 import { ModifierRow } from '../../src/components/CommandCenter/ModifierRow';
+import { useToast } from '../../src/components/ui/Toast';
 
 export default function TerminalModule() {
   const { status, sendEvent } = useConnectivity();
+  const toast = useToast();
   const [commands, setCommands] = useState<string[]>([]);
   const [activeProcessId, setActiveProcessId] = useState<string | null>(null);
   const [output, setOutput] = useState<string>('Select a command or type one below...\n');
@@ -24,11 +26,8 @@ export default function TerminalModule() {
   const removePreset = useTerminalStore(s => s.removePreset);
   const loadPresets = useTerminalStore(s => s.loadPresets);
 
-  const snapPoints = useMemo(() => {
-    if (presets.length === 0) return ['18%']; 
-    return ['30%', '95%'];
-  }, [presets.length]);
-  const bottomSheetRef = useRef<BottomSheet>(null);
+  const activeProcessRef = useRef<string | null>(null);
+  useEffect(() => { activeProcessRef.current = activeProcessId; }, [activeProcessId]);
   const scrollViewRef = useRef<ScrollView>(null);
   const keyboardInputRef = useRef<TextInput>(null);
 
@@ -62,7 +61,8 @@ export default function TerminalModule() {
 
     const unsubOutput = connectionManager.on(MSG.SHELL_OUTPUT, (msg: any) => {
       const { processId, data } = msg.payload;
-      if (processId === activeProcessId || !activeProcessId) {
+      const active = activeProcessRef.current;
+      if (processId === active || !active) {
         setOutput(prev => prev + data);
         setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 100);
       }
@@ -70,8 +70,10 @@ export default function TerminalModule() {
 
     const unsubExit = connectionManager.on(MSG.SHELL_EXIT, (msg: any) => {
       const { processId, code } = msg.payload;
-      if (processId === activeProcessId || !activeProcessId) {
+      const active = activeProcessRef.current;
+      if (processId === active || !active) {
         setOutput(prev => prev + `\n[Process exited with code ${code}]\n`);
+        activeProcessRef.current = null;
         setActiveProcessId(null);
         setTimeout(() => scrollViewRef.current?.scrollToEnd({ animated: true }), 100);
       }
@@ -82,21 +84,19 @@ export default function TerminalModule() {
       unsubOutput();
       unsubExit();
     };
-  }, [status, sendEvent, activeProcessId]);
+  }, [status, sendEvent]);
 
   const handleExecute = useCallback((cmd: string) => {
     if (activeProcessId) return;
     if (!cmd.trim()) return;
 
-    // Split command for basic args
-    const parts = cmd.trim().split(/\s+/);
-    const exe = parts[0];
-    const args = parts.slice(1);
-    
     const procId = Date.now().toString();
+    activeProcessRef.current = procId;
     setActiveProcessId(procId);
     setOutput(prev => prev + `$ ${cmd.trim()}\n`);
-    sendEvent(MSG.SHELL_EXEC, { cmd: exe, args, processId: procId });
+    // Send the full command line; the daemon runs it through cmd.exe or sh.
+    // This preserves quoted arguments and pipes, unlike splitting on spaces.
+    sendEvent(MSG.SHELL_EXEC, { command: cmd.trim(), processId: procId });
 
     // Track history (dedup, keep last 20)
     setHistory(prev => {
@@ -120,6 +120,28 @@ export default function TerminalModule() {
     <View style={styles.root}>
       {/* ── Terminal Output (Background) ── */}
       <View style={styles.terminalWrapper}>
+        <View style={styles.terminalToolbar}>
+          <Text style={styles.terminalToolbarTitle}>REMOTE TERMINAL</Text>
+          <View style={styles.terminalToolbarActions}>
+            <TouchableOpacity
+              style={styles.toolbarIconBtn}
+              onPress={async () => {
+                await ExpoClipboard.setStringAsync(output);
+                toast.show('Terminal output copied', 'success');
+              }}
+              activeOpacity={0.7}
+            >
+              <Copy size={14} color={Theme.colors.textTertiary} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.toolbarIconBtn}
+              onPress={() => { setOutput(''); toast.show('Output cleared'); }}
+              activeOpacity={0.7}
+            >
+              <Eraser size={14} color={Theme.colors.textTertiary} />
+            </TouchableOpacity>
+          </View>
+        </View>
         {/* Kill bar — only when a process is running */}
         {activeProcessId && (
           <View style={styles.killBar}>
@@ -142,22 +164,15 @@ export default function TerminalModule() {
         </ScrollView>
       </View>
 
-      {/* ── Command Interface (BottomSheet) ── */}
-      <BottomSheet
-        ref={bottomSheetRef}
-        snapPoints={snapPoints}
-        keyboardBehavior="extend"
-        keyboardBlurBehavior="none"
-        backgroundStyle={styles.sheetBackground}
-        handleIndicatorStyle={styles.sheetIndicator}
-      >
+      {/* ── Command Interface ── */}
+      <View style={styles.commandPanel}>
         <View style={styles.sheetContent}>
           {/* ── Sticky Top Section ── */}
           <View style={styles.stickyHeader}>
             {/* Input Row */}
             <View style={styles.inputRow}>
               <Text style={styles.prompt}>$</Text>
-              <BottomSheetTextInput
+              <TextInput
                 style={styles.input}
                 value={customCmd}
                 onChangeText={setCustomCmd}
@@ -247,9 +262,10 @@ export default function TerminalModule() {
 
           {/* ── Scrollable Presets Section ── */}
           {presets.length > 0 && (
-            <BottomSheetScrollView 
+            <ScrollView
               style={styles.scrollableArea}
               contentContainerStyle={styles.presetsList}
+              keyboardShouldPersistTaps="handled"
             >
               <View style={styles.presetHeader}>
                 <View style={styles.presetTitleWrap}>
@@ -286,10 +302,10 @@ export default function TerminalModule() {
                   />
                 </View>
               )}
-            </BottomSheetScrollView>
+            </ScrollView>
           )}
         </View>
-      </BottomSheet>
+      </View>
 
       {/* Hidden text input for global keystrokes */}
       {showKeyboard && (
@@ -320,6 +336,36 @@ const styles = StyleSheet.create({
   },
   terminalWrapper: {
     flex: 1,
+  },
+  terminalToolbar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Theme.spacing.md,
+    paddingVertical: 8,
+    backgroundColor: '#141414',
+    borderBottomWidth: 1,
+    borderBottomColor: Theme.colors.borderSubtle,
+  },
+  terminalToolbarTitle: {
+    color: Theme.colors.textTertiary,
+    fontSize: 10,
+    fontWeight: Theme.fontWeight.bold,
+    letterSpacing: 1.5,
+  },
+  terminalToolbarActions: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  toolbarIconBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: Theme.radius.sm,
+    borderWidth: 1,
+    borderColor: Theme.colors.border,
+    backgroundColor: Theme.colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   killBar: {
     flexDirection: 'row',
@@ -372,8 +418,15 @@ const styles = StyleSheet.create({
     backgroundColor: Theme.colors.borderLight,
     width: 40,
   },
+  commandPanel: {
+    backgroundColor: Theme.colors.surface,
+    borderTopWidth: 1,
+    borderTopColor: Theme.colors.border,
+    maxHeight: '55%',
+    paddingTop: 4,
+  },
   sheetContent: {
-    flex: 1,
+    flexShrink: 1,
   },
   stickyHeader: {
     paddingHorizontal: Theme.spacing.md,

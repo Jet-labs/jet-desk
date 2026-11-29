@@ -1,176 +1,247 @@
 /**
- * ConnectivityContext — Provides mDNS discovery and connection controls
- * Wraps the ConnectionManager singleton for React consumption
+ * ConnectivityContext — mDNS discovery, pairing and live session state.
+ * Thin React facade over the ConnectionManager singleton.
  */
 
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import Zeroconf from 'react-native-zeroconf';
 import { connectionManager } from '../network/ConnectionManager';
 import { useConnectionStore, ConnectionStatus } from '../store/connectionStore';
 import { useDeviceStore } from '../store/deviceStore';
-import { MSG } from '../network/protocol';
-import * as Clipboard from 'expo-clipboard';
+import { MSG, ScreenFrameMeta, ServerHello } from '../network/protocol';
 
-// ─── Context value ──────────────────────────────────────────────────────────────
+// ─── Context value ──────────────────────────────────────────────────────────
 
 interface ConnectivityContextValue {
-  // mDNS discovery
+  // mDNS
   discoveredDevices: any[];
   isScanning: boolean;
+  scanError: string | null;
   retryScan: () => void;
 
   // Connection
   status: ConnectionStatus;
   errorMessage: string | null;
+  errorCode: string | null;
+  latencyMs: number | null;
+  serverHello: ServerHello | null;
+  challengeFingerprint: string | null;
+  challengeHostname: string | null;
+  challengeReady: boolean;
   connect: (deviceId?: string) => void;
   disconnect: () => void;
-  sendEvent: (type: string, payload: any) => void;
+  cancelConnect: () => void;
+  clearError: () => void;
+  sendEvent: (type: string, payload: any) => boolean;
 
   // Pairing
-  pair: (opts: { deviceId: string; deviceName: string; pin: string }) => Promise<string>;
-  challengeReady: boolean;
+  pair: (opts: { deviceId?: string; deviceName: string; pin: string; pairingId?: string }) => Promise<string>;
 
-  // Screen Stream
+  // Screen
   currentFrame: string | null;
-  startScreenStream: (fps?: number, quality?: number, scale?: number) => void;
+  screenMeta: ScreenFrameMeta | null;
+  startScreenStream: (fps?: number, quality?: number, scale?: number, display?: number | string) => boolean;
   stopScreenStream: () => void;
-  castToPc: () => void;
+  openProjectionSettings: () => void;
 
   // Clipboard
   clipboardContent: string | null;
-  setRemoteClipboard: (text: string) => void;
-  getRemoteClipboard: () => void;
+  clipboardUpdatedAt: number | null;
+  setRemoteClipboard: (text: string) => boolean;
+  getRemoteClipboard: () => boolean;
 }
 
-const ConnectivityContext = createContext<ConnectivityContextValue>({
+const defaultValue: ConnectivityContextValue = {
   discoveredDevices: [],
   isScanning: false,
+  scanError: null,
   retryScan: () => {},
   status: 'disconnected',
   errorMessage: null,
+  errorCode: null,
+  latencyMs: null,
+  serverHello: null,
+  challengeFingerprint: null,
+  challengeHostname: null,
+  challengeReady: false,
   connect: () => {},
   disconnect: () => {},
-  sendEvent: () => {},
+  cancelConnect: () => {},
+  clearError: () => {},
+  sendEvent: () => false,
   pair: async () => '',
-  challengeReady: false,
   currentFrame: null,
-  startScreenStream: () => {},
+  screenMeta: null,
+  startScreenStream: () => false,
   stopScreenStream: () => {},
-  castToPc: () => {},
+  openProjectionSettings: () => {},
   clipboardContent: null,
-  setRemoteClipboard: () => {},
-  getRemoteClipboard: () => {},
-});
+  clipboardUpdatedAt: null,
+  setRemoteClipboard: () => false,
+  getRemoteClipboard: () => false,
+};
 
-// ─── Provider ───────────────────────────────────────────────────────────────────
+const ConnectivityContext = createContext<ConnectivityContextValue>(defaultValue);
+
+// ─── Provider ───────────────────────────────────────────────────────────────
 
 export const ConnectivityProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [discoveredDevices, setDiscoveredDevices] = useState<any[]>([]);
   const [isScanning, setIsScanning] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
   const [challengeReady, setChallengeReady] = useState(false);
+  const [challengeFingerprint, setChallengeFingerprint] = useState<string | null>(null);
+  const [challengeHostname, setChallengeHostname] = useState<string | null>(null);
+  const [currentFrame, setCurrentFrame] = useState<string | null>(null);
+  const [screenMeta, setScreenMeta] = useState<ScreenFrameMeta | null>(null);
+  const [clipboardContent, setClipboardContent] = useState<string | null>(null);
+  const [clipboardUpdatedAt, setClipboardUpdatedAt] = useState<number | null>(null);
 
-  // Subscribe to Zustand stores
+  const zeroconfRef = useRef<Zeroconf | null>(null);
+  const screenFramesSeen = useRef(0);
+
   const status = useConnectionStore(s => s.status);
   const errorMessage = useConnectionStore(s => s.errorMessage);
+  const errorCode = useConnectionStore(s => s.errorCode);
+  const latencyMs = useConnectionStore(s => s.latencyMs);
+  const serverHello = useConnectionStore(s => s.serverHello);
 
-  // ─── mDNS Discovery ─────────────────────────────────────────────────────
+  // ─── mDNS discovery ──────────────────────────────────────────────────────
 
-  useEffect(() => {
-    let zeroconf: Zeroconf | null = null;
-
+  const startScan = useCallback(() => {
     try {
-      zeroconf = new Zeroconf();
+      setScanError(null);
+      setDiscoveredDevices([]);
+      const zeroconf = zeroconfRef.current || new Zeroconf();
+      zeroconfRef.current = zeroconf;
 
-      zeroconf.on('start', () => {
-        console.log('[mDNS] Scan started');
-        setIsScanning(true);
-      });
+      zeroconf.removeAllListeners?.();
 
-      zeroconf.on('stop', () => {
-        console.log('[mDNS] Scan stopped');
+      zeroconf.on('start', () => setIsScanning(true));
+      zeroconf.on('stop', () => setIsScanning(false));
+      zeroconf.on('error', (error: any) => {
+        console.warn('[mDNS] Error:', error);
+        setScanError(String(error?.message || error || 'Discovery failed'));
         setIsScanning(false);
       });
 
-      zeroconf.on('error', (err) => {
-        console.warn('[mDNS] Error:', err);
-        setIsScanning(false);
-      });
+      zeroconf.on('resolved', (service: any) => {
+        if (!service?.name?.startsWith('JetDesk-')) return;
+        setDiscoveredDevices(current => {
+          const index = current.findIndex(s => s.fullName === service.fullName);
+          if (index < 0) return [...current, service];
+          const next = current.slice();
+          next[index] = service;
+          return next;
+        });
 
-      zeroconf.on('resolved', (service) => {
-        if (service.name?.startsWith('JetDesk-')) {
-          console.log('[mDNS] Resolved:', service.name);
-          setDiscoveredDevices(curr => {
-            if (curr.find(s => s.fullName === service.fullName)) return curr;
-            return [...curr, service];
-          });
+        const txt = service.txt || {};
+        const fingerprint = txt.fingerprint || txt.fp;
+        const newIp = txt.ip || service.addresses?.[0];
+        if (!fingerprint || !newIp) return;
 
-          // Auto-update IP for saved devices
-          const txt = service.txt || {};
-          const fp = txt.fingerprint || txt.fp;
-          const newIp = txt.ip || service.addresses?.[0];
-          if (fp && newIp) {
-            const deviceStore = useDeviceStore.getState();
-            const saved = deviceStore.devices.find(d => d.certFingerprint === fp || d.id === fp);
-            if (saved && saved.ip !== newIp) {
-              console.log(`[mDNS] Updating IP for ${saved.hostname}: ${saved.ip} → ${newIp}`);
-              deviceStore.updateDevice(saved.id, { ip: newIp });
-            }
-          }
+        const deviceStore = useDeviceStore.getState();
+        const saved = deviceStore.findByFingerprint(fingerprint) ||
+          deviceStore.devices.find(d => d.id === fingerprint);
+        if (saved && saved.ip !== newIp) {
+          console.log(`[mDNS] Updating IP for ${saved.hostname}: ${saved.ip} → ${newIp}`);
+          deviceStore.updateDevice(saved.id, { ip: newIp, lastSeenIp: newIp });
         }
       });
 
-      zeroconf.scan('jetdesk', 'tcp', 'local.');
-    } catch (e) {
-      console.warn('[mDNS] Failed to initialize:', e);
-    }
+      zeroconf.on('remove', (service: any) => {
+        setDiscoveredDevices(current => current.filter(s => s.fullName !== service?.fullName));
+      });
 
+      zeroconf.scan('jetdesk', 'tcp', 'local.');
+    } catch (error: any) {
+      console.warn('[mDNS] Failed to initialize:', error);
+      setScanError(error?.message || 'Discovery unavailable');
+    }
+  }, []);
+
+  useEffect(() => {
+    startScan();
     return () => {
       try {
-        zeroconf?.stop();
-        zeroconf?.removeDeviceListeners();
+        zeroconfRef.current?.stop();
+        zeroconfRef.current?.removeDeviceListeners?.();
+        zeroconfRef.current?.removeAllListeners?.();
       } catch { /* ignore */ }
+    };
+  }, [startScan]);
+
+  // ─── Pairing challenge ────────────────────────────────────────────────────
+
+  useEffect(() => {
+    const unsub = connectionManager.on(MSG.PAIRING_CHALLENGE, (msg: any) => {
+      setChallengeFingerprint(msg.payload?.certFingerprint || msg.payload?.fingerprint || null);
+      setChallengeHostname(msg.payload?.server?.hostname || null);
+      setChallengeReady(true);
+    });
+    return unsub;
+  }, []);
+
+  // ─── Screen stream ───────────────────────────────────────────────────────
+
+  useEffect(() => {
+    const unsubFrame = connectionManager.on(MSG.SCREEN_FRAME, (msg: any) => {
+      const payload = msg.payload;
+      if (!payload?.data) return;
+      if (screenFramesSeen.current < 5) {
+        screenFramesSeen.current++;
+        console.log('[Ctx] screen.frame', payload.seq, payload.format, payload.data.length);
+      }
+      setCurrentFrame(`data:image/${payload.format === 'png' ? 'png' : 'jpeg'};base64,${payload.data}`);
+      setScreenMeta(current => {
+        if (
+          current &&
+          current.width === payload.width &&
+          current.height === payload.height &&
+          current.sourceWidth === payload.sourceWidth &&
+          current.sourceHeight === payload.sourceHeight
+        ) {
+          return current;
+        }
+        return {
+          width: payload.width,
+          height: payload.height,
+          sourceWidth: payload.sourceWidth,
+          sourceHeight: payload.sourceHeight,
+          format: payload.format === 'png' ? 'png' : 'jpeg',
+          displayId: payload.displayId ?? null,
+          seq: payload.seq ?? 0,
+          ts: payload.ts ?? Date.now(),
+          captureMs: payload.captureMs ?? 0,
+        };
+      });
+    });
+
+    const unsubStopped = connectionManager.on(MSG.SCREEN_STOPPED, () => {
+      setCurrentFrame(null);
+      setScreenMeta(null);
+    });
+
+    return () => {
+      unsubFrame();
+      unsubStopped();
     };
   }, []);
 
-  // ─── Listen for pairing challenge ─────────────────────────────────────────
-
-  useEffect(() => {
-    const unsub = connectionManager.on(MSG.PAIRING_CHALLENGE, () => {
-      setChallengeReady(true);
-    });
-
-    return unsub;
-  }, []);
-
-  // ─── Screen Stream ────────────────────────────────────────────────────────
-  const [currentFrame, setCurrentFrame] = useState<string | null>(null);
-
-  useEffect(() => {
-    const unsub = connectionManager.on('screen.frame', (msg: any) => {
-      if (msg && msg.payload && msg.payload.data) {
-        setCurrentFrame(`data:image/jpeg;base64,${msg.payload.data}`);
-      }
-    });
-
-    return unsub;
-  }, []);
-
   // ─── Clipboard ────────────────────────────────────────────────────────────
-  const [clipboardContent, setClipboardContent] = useState<string | null>(null);
 
   useEffect(() => {
-    const unsubData = connectionManager.on(MSG.CLIPBOARD_DATA, async (msg: any) => {
-      const text = msg.payload?.text;
-      if (typeof text === 'string') {
-        setClipboardContent(text);
-      }
-    });
+    const apply = (text: unknown, ts?: number) => {
+      if (typeof text !== 'string') return;
+      setClipboardContent(text);
+      setClipboardUpdatedAt(ts || Date.now());
+    };
 
-    const unsubChanged = connectionManager.on(MSG.CLIPBOARD_CHANGED, async (msg: any) => {
-      const text = msg.payload?.text;
-      if (typeof text === 'string') {
-        setClipboardContent(text);
-      }
+    const unsubData = connectionManager.on(MSG.CLIPBOARD_DATA, (msg: any) => {
+      apply(msg.payload?.text, msg.payload?.ts);
+    });
+    const unsubChanged = connectionManager.on(MSG.CLIPBOARD_CHANGED, (msg: any) => {
+      apply(msg.payload?.text, msg.payload?.ts);
     });
 
     return () => {
@@ -179,100 +250,110 @@ export const ConnectivityProvider: React.FC<{ children: React.ReactNode }> = ({ 
     };
   }, []);
 
-  // Clipboard is now fetched on-demand on the Clipboard page
+  // Reset transient session state only on a real disconnect. Recoverable
+  // errors (wrong PIN, token invalid) must keep the pairing challenge alive so
+  // the user can retry without reconnecting.
   useEffect(() => {
-    // 
-  }, [status]);
-
-  // Reset challenge and screen state on disconnect
-  useEffect(() => {
-    if (status === 'disconnected') {
-      setChallengeReady(false);
-      setCurrentFrame(null);
-      setClipboardContent(null);
-    }
+    if (status !== 'disconnected') return;
+    setChallengeReady(false);
+    setChallengeFingerprint(null);
+    setChallengeHostname(null);
+    setCurrentFrame(null);
+    setScreenMeta(null);
+    setClipboardContent(null);
+    setClipboardUpdatedAt(null);
   }, [status]);
 
   // ─── Actions ──────────────────────────────────────────────────────────────
 
   const connect = useCallback((deviceId?: string) => {
     setChallengeReady(false);
+    setChallengeFingerprint(null);
+    setChallengeHostname(null);
     connectionManager.connect(deviceId);
   }, []);
 
-  const disconnect = useCallback(() => {
-    connectionManager.disconnect();
+  const disconnect = useCallback(() => connectionManager.disconnect(), []);
+  const cancelConnect = useCallback(() => connectionManager.cancelConnect(), []);
+
+  const clearError = useCallback(() => {
+    const store = useConnectionStore.getState();
+    if (store.status === 'error') {
+      // Tear down the socket as well; otherwise the next connect() sees a live
+      // socket and silently skips the attempt.
+      connectionManager.cancelConnect();
+    } else {
+      store.clearError();
+    }
   }, []);
 
-  const sendEvent = useCallback((type: string, payload: any) => {
-    connectionManager.send(type, payload);
-  }, []);
+  const sendEvent = useCallback((type: string, payload: any) => connectionManager.send(type, payload), []);
 
-  const pair = useCallback(async (opts: { deviceId: string; deviceName: string; pin: string }) => {
+  const pair = useCallback(async (opts: { deviceId?: string; deviceName: string; pin: string; pairingId?: string }) => {
     return connectionManager.pair(opts);
   }, []);
 
   const retryScan = useCallback(() => {
-    setDiscoveredDevices([]);
-  }, []);
+    try { zeroconfRef.current?.stop(); } catch { /* ignore */ }
+    startScan();
+  }, [startScan]);
 
-  const startScreenStream = useCallback((fps = 15, quality = 60, scale = 0.5) => {
-    connectionManager.send('screen.start', { fps, quality, scale });
+  const startScreenStream = useCallback((fps = 12, quality = 60, scale = 0.5, display?: number | string) => {
+    screenFramesSeen.current = 0;
+    setCurrentFrame(null);
+    setScreenMeta(null);
+    return connectionManager.send(MSG.SCREEN_START, { fps, quality, scale, display });
   }, []);
 
   const stopScreenStream = useCallback(() => {
-    connectionManager.send('screen.stop', {});
-    setTimeout(() => setCurrentFrame(null), 0);
+    connectionManager.send(MSG.SCREEN_STOP, {});
+    setCurrentFrame(null);
+    setScreenMeta(null);
   }, []);
 
-  const castToPc = useCallback(() => {
+  const openProjectionSettings = useCallback(() => {
     connectionManager.send('system.open_cast', {});
-    
-    // Automatically open the Cast menu on the Phone
-    import('react-native').then(({ Platform, Linking }) => {
-      if (Platform.OS === 'android') {
-        Linking.sendIntent('android.settings.CAST_SETTINGS').catch(e => {
-          console.warn('Cast settings not available', e);
-        });
-      }
-    });
   }, []);
 
   const setRemoteClipboard = useCallback((text: string) => {
-    connectionManager.send(MSG.CLIPBOARD_SET, { text });
+    return connectionManager.send(MSG.CLIPBOARD_SET, { text });
   }, []);
 
   const getRemoteClipboard = useCallback(() => {
-    connectionManager.send(MSG.CLIPBOARD_GET, {});
+    return connectionManager.send(MSG.CLIPBOARD_GET, {});
   }, []);
-
-  // ─── Value ────────────────────────────────────────────────────────────────
 
   const value: ConnectivityContextValue = {
     discoveredDevices,
     isScanning,
+    scanError,
     retryScan,
     status,
     errorMessage,
+    errorCode,
+    latencyMs,
+    serverHello,
+    challengeFingerprint,
+    challengeHostname,
+    challengeReady,
     connect,
     disconnect,
+    cancelConnect,
+    clearError,
     sendEvent,
     pair,
-    challengeReady,
     currentFrame,
+    screenMeta,
     startScreenStream,
     stopScreenStream,
-    castToPc,
+    openProjectionSettings,
     clipboardContent,
+    clipboardUpdatedAt,
     setRemoteClipboard,
     getRemoteClipboard,
   };
 
-  return (
-    <ConnectivityContext.Provider value={value}>
-      {children}
-    </ConnectivityContext.Provider>
-  );
+  return <ConnectivityContext.Provider value={value}>{children}</ConnectivityContext.Provider>;
 };
 
 export const useConnectivity = () => useContext(ConnectivityContext);

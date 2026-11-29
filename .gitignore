@@ -50,6 +50,17 @@ daemon/JetDeskDaemon.exe
 # Coverage/Testing
 coverage/
 .nyc_output/
+.tmp-emulator/
+
+# Local agent/tool configuration (may contain credentials)
+.commandcode/
+settings.local.json
+
+# Build and verification logs
+app/build-live.log
+app/prebuild.log
+app/patch-out.txt
+app/android/build-release*.log
 
 # Downloadables
 downloadables/

@@ -1,70 +1,120 @@
 /**
- * Command Center Layout — Hidden Tabs + Hamburger Drawer
+ * Command Center layout — persistent bottom dock + full module drawer.
  *
- * Uses expo-router <Tabs> for correct route resolution and flat
- * peer navigation, but renders NO bottom tab bar. Instead, a
- * hamburger drawer in the TopBar handles module switching.
- *
- * Why Tabs and not Stack?
- *   - Tabs treats modules as peers (no push/pop stacking)
- *   - Auto-selects the first screen (no blank screen)
- *   - Handles route resolution and history correctly
- *   - Back button returns to discovery, not through module history
- *
- * Design: Supabase dark mode (UI_GUIDELINES.md)
+ * Unlike the previous hidden-tab drawer, the four most-used surfaces
+ * (Home, Trackpad, Keyboard, Media) are always one tap away. Everything else
+ * lives in the "More" drawer.
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { View, StyleSheet } from 'react-native';
+import React, { useState, useCallback, useEffect } from 'react';
+import { View, StyleSheet, Alert } from 'react-native';
 import { Tabs, useRouter, usePathname } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useConnectivity } from '../../src/contexts/ConnectivityContext';
 import { useDeviceStore } from '../../src/store/deviceStore';
+import { useConnectionStore } from '../../src/store/connectionStore';
+import { connectionManager } from '../../src/network/ConnectionManager';
+import { MSG } from '../../src/network/protocol';
+import { useToast } from '../../src/components/ui/Toast';
 import { TopBar } from '../../src/components/CommandCenter/TopBar';
 import { NavigationDrawer, MODULES } from '../../src/components/CommandCenter/NavigationDrawer';
+import { CommandDock } from '../../src/components/CommandCenter/CommandDock';
+import { ConnectionRecovery } from '../../src/components/CommandCenter/ConnectionRecovery';
 import { Theme } from '../../src/constants/theme';
 
+export const unstable_settings = {
+  initialRouteName: 'home',
+};
+
 export default function CommandCenterLayout() {
-  const router   = useRouter();
+  const router = useRouter();
   const pathname = usePathname();
-  const insets   = useSafeAreaInsets();
-  const { status, disconnect } = useConnectivity();
-  const devices        = useDeviceStore(s => s.devices);
+  const insets = useSafeAreaInsets();
+  const { disconnect, connect, cancelConnect } = useConnectivity();
+  const status = useConnectionStore(s => s.status);
+  const manualDisconnect = useConnectionStore(s => s.manualDisconnect);
+  const errorCode = useConnectionStore(s => s.errorCode);
+  const latencyMs = useConnectionStore(s => s.latencyMs);
+  const { show: showToast } = useToast();
+
+  const devices = useDeviceStore(s => s.devices);
   const activeDeviceId = useDeviceStore(s => s.activeDeviceId);
-  const activeDevice   = devices.find(d => d.id === activeDeviceId);
+  const activeDevice = devices.find(d => d.id === activeDeviceId);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  // Derive active module from current pathname
-  const activeModule = MODULES.find(m => pathname.includes(m.key))?.key || 'mouse';
-  const activeLabel  = MODULES.find(m => m.key === activeModule)?.label || 'Mouse & Keyboard';
+  const activeModule = MODULES.find(m => pathname.includes(`/${m.key}`))?.key || 'home';
+  const activeLabel = MODULES.find(m => m.key === activeModule)?.label || 'Command Center';
+  const isIndividualRemote = pathname.includes('/remote/custom/') && pathname.split('/').length > 3;
 
-  // Auto-redirect on disconnect
   useEffect(() => {
-    if (status === 'disconnected' || status === 'error') {
-      const t = setTimeout(() => router.replace('/'), 500);
-      return () => clearTimeout(t);
+    if (status === 'disconnected' && manualDisconnect) {
+      router.replace('/');
     }
-  }, [status]);
+  }, [status, manualDisconnect, router]);
+
+  useEffect(() => {
+    const unsubscribe = connectionManager.on(MSG.ERROR, (msg: any) => {
+      const code = msg.payload?.code;
+      // The Screen module shows a dedicated capture error.
+      if (code === 'SCREEN_UNAVAILABLE') return;
+      showToast(msg.payload?.message || 'The PC rejected that command', 'error');
+    });
+    return unsubscribe;
+  }, [showToast]);
 
   const handleDisconnect = useCallback(() => {
-    disconnect();
-    router.replace('/');
-  }, [disconnect, router]);
+    Alert.alert(
+      'Disconnect',
+      `Disconnect from ${activeDevice?.hostname || 'this PC'}?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Disconnect',
+          style: 'destructive',
+          onPress: () => { disconnect(); router.replace('/'); },
+        },
+      ],
+    );
+  }, [activeDevice?.hostname, disconnect, router]);
 
   const handleModuleSelect = useCallback((key: string) => {
     setDrawerOpen(false);
     if (key !== activeModule) {
-      // Small delay to let drawer close animation start before navigation
-      setTimeout(() => router.replace(`/remote/${key}` as any), 50);
+      setTimeout(() => router.replace(`/remote/${key}` as any), 40);
     }
   }, [activeModule, router]);
 
-  const openDrawer  = useCallback(() => setDrawerOpen(true), []);
-  const closeDrawer = useCallback(() => setDrawerOpen(false), []);
+  const handleRetry = useCallback(() => {
+    if (!activeDeviceId) return;
+    cancelConnect();
+    setTimeout(() => connect(activeDeviceId), 300);
+  }, [activeDeviceId, cancelConnect, connect]);
 
-  const isIndividualRemote = pathname.split('/').length > 3 && pathname.includes('/remote/custom/');
+  const handleRepair = useCallback(() => {
+    if (!activeDevice) return;
+    const certChanged = errorCode === 'CERT_MISMATCH';
+    if (certChanged) {
+      // The old pin is unusable. Remove the stale record so the pairing screen
+      // creates one fresh device instead of leaving a duplicate behind.
+      useDeviceStore.getState().removeDevice(activeDevice.id);
+    }
+    router.replace({
+      pathname: '/pair',
+      params: {
+        ip: activeDevice.ip,
+        fingerprint: certChanged ? '' : activeDevice.certFingerprint,
+        hostname: activeDevice.hostname,
+        manual: certChanged || !activeDevice.certFingerprint ? 'true' : 'false',
+      },
+    } as any);
+  }, [activeDevice, errorCode, router]);
+
+  const shouldShowRecovery =
+    status === 'reconnecting' ||
+    status === 'error' ||
+    (status === 'disconnected' && !manualDisconnect);
 
   return (
     <View style={styles.root}>
@@ -72,41 +122,53 @@ export default function CommandCenterLayout() {
         <TopBar
           deviceName={activeDevice?.hostname || 'Connected'}
           onDisconnect={handleDisconnect}
-          onMenuPress={openDrawer}
+          onMenuPress={() => setDrawerOpen(true)}
           activeModuleLabel={activeLabel}
+          latencyMs={latencyMs}
         />
       )}
 
-      {/* Tabs navigator with hidden tab bar — expo-router handles
-          route resolution, initial screen, and flat peer nav. */}
-      <Tabs
-        tabBar={() => null}
-        screenOptions={{
-          headerShown: false,
-          sceneStyle: {
-            backgroundColor: Theme.colors.background,
-            paddingBottom: insets.bottom,
-          },
-        }}
-      >
-        <Tabs.Screen name="mouse"  options={{ title: 'Mouse' }} />
-        <Tabs.Screen name="media"  options={{ title: 'Media' }} />
-        <Tabs.Screen name="screen" options={{ title: 'Screen' }} />
-        <Tabs.Screen name="telemetry" options={{ title: 'Telemetry' }} />
-        <Tabs.Screen name="apps" options={{ title: 'Apps' }} />
-        <Tabs.Screen name="clipboard" options={{ title: 'Clipboard' }} />
-        <Tabs.Screen name="terminal" options={{ title: 'Terminal' }} />
-        <Tabs.Screen name="custom" options={{ title: 'Custom' }} />
-        <Tabs.Screen name="power"  options={{ title: 'Power' }} />
-      </Tabs>
+      <View style={styles.content}>
+        <Tabs
+          tabBar={() => null}
+          screenOptions={{
+            headerShown: false,
+            sceneStyle: { backgroundColor: Theme.colors.background },
+          }}
+        >
+          <Tabs.Screen name="home"      options={{ title: 'Command Center' }} />
+          <Tabs.Screen name="mouse"     options={{ title: 'Trackpad' }} />
+          <Tabs.Screen name="keyboard"  options={{ title: 'Keyboard' }} />
+          <Tabs.Screen name="media"     options={{ title: 'Media' }} />
+          <Tabs.Screen name="apps"      options={{ title: 'Apps' }} />
+          <Tabs.Screen name="screen"    options={{ title: 'Screen' }} />
+          <Tabs.Screen name="clipboard" options={{ title: 'Clipboard' }} />
+          <Tabs.Screen name="telemetry" options={{ title: 'System' }} />
+          <Tabs.Screen name="terminal"  options={{ title: 'Terminal' }} />
+          <Tabs.Screen name="custom"    options={{ title: 'Remotes' }} />
+          <Tabs.Screen name="power"     options={{ title: 'Power' }} />
+          <Tabs.Screen name="settings"  options={{ title: 'Settings' }} />
+        </Tabs>
+      </View>
 
-      {/* Drawer overlay — renders above Tabs content */}
+      {!isIndividualRemote && (
+        <CommandDock onMore={() => setDrawerOpen(true)} />
+      )}
+
       <NavigationDrawer
         visible={drawerOpen}
         activeModule={activeModule}
         onSelect={handleModuleSelect}
-        onClose={closeDrawer}
+        onClose={() => setDrawerOpen(false)}
       />
+
+      {shouldShowRecovery && (
+        <ConnectionRecovery
+          onRetry={handleRetry}
+          onLeave={() => { disconnect(); router.replace('/'); }}
+          onRepair={errorCode === 'CERT_MISMATCH' || errorCode === 'TOKEN_INVALID' ? handleRepair : undefined}
+        />
+      )}
     </View>
   );
 }
@@ -115,5 +177,8 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: Theme.colors.background,
+  },
+  content: {
+    flex: 1,
   },
 });

@@ -8,6 +8,7 @@ import { useRouter } from 'expo-router';
 
 import { Theme } from '../../constants/theme';
 import { connectionManager } from '../../network/ConnectionManager';
+import { MSG } from '../../network/protocol';
 import { CustomRemoteConfig, RemoteButton } from '../../constants/remotes';
 import { CustomRemoteEditor, RemoteMetadata } from './CustomRemoteEditor';
 import { ButtonConfigModal } from './ButtonConfigModal';
@@ -37,12 +38,12 @@ export function CustomRemoteUpdationForm({ initialRemote }: CustomRemoteUpdation
   const persistUpdate = (mutatedConfig: CustomRemoteConfig, metadataOnly = false) => {
     if (metadataOnly) setSavingMetadata(true);
 
-    const unsub = connectionManager.on('remote.config.push.response', () => {
+    const unsub = connectionManager.on(MSG.REMOTE_CONFIG_PUSH_RESPONSE, () => {
       if (metadataOnly) setSavingMetadata(false);
       unsub();
     });
 
-    connectionManager.send('remote.config.push', mutatedConfig);
+    connectionManager.send(MSG.REMOTE_CONFIG_PUSH, mutatedConfig);
 
     if (metadataOnly) {
       setTimeout(() => { setSavingMetadata(false); unsub(); }, 2000);
@@ -75,10 +76,10 @@ export function CustomRemoteUpdationForm({ initialRemote }: CustomRemoteUpdation
           style: 'destructive',
           onPress: () => {
             setDeleting(true);
-            const unsub = connectionManager.on('remote.config.delete.response', () => {
+            const unsub = connectionManager.on(MSG.REMOTE_CONFIG_DELETE_RESPONSE, () => {
               setDeleting(false); unsub(); router.back();
             });
-            connectionManager.send('remote.config.delete', { id: remote.id });
+            connectionManager.send(MSG.REMOTE_CONFIG_DELETE, { id: remote.id });
             setTimeout(() => { setDeleting(false); unsub(); router.back(); }, 2000);
           },
         },
@@ -88,30 +89,49 @@ export function CustomRemoteUpdationForm({ initialRemote }: CustomRemoteUpdation
 
   // ── Button grid ───────────────────────────────────────────────
   const saveButton = (updatedBtn: RemoteButton) => {
-    setRemote((prev) => {
-      const exists   = prev.buttons.some((b) => b.id === updatedBtn.id);
-      const newButtons = exists
-        ? prev.buttons.map((b) => (b.id === updatedBtn.id ? updatedBtn : b))
-        : [...prev.buttons, updatedBtn];
-      const updated = { ...prev, buttons: newButtons, updatedAt: Date.now() };
-      persistUpdate(updated, false);
-      return updated;
-    });
+    const exists = remote.buttons.some((b) => b.id === updatedBtn.id);
+    const newButtons = exists
+      ? remote.buttons.map((b) => (b.id === updatedBtn.id ? updatedBtn : b))
+      : [...remote.buttons, updatedBtn];
+    const updated = {
+      ...remote,
+      name: formData.name.trim() || remote.name,
+      icon: formData.icon,
+      columns: formData.columns,
+      buttons: newButtons,
+      updatedAt: Date.now(),
+    };
+    setRemote(updated);
+    persistUpdate(updated, false);
     setSelectedButton(undefined);
   };
 
   const deleteButton = () => {
     if (!selectedButton) return;
-    setRemote(prev => {
-      const updated = {
-        ...prev,
-        buttons: prev.buttons.filter(b => b.id !== selectedButton.id),
-        updatedAt: Date.now(),
-      };
-      persistUpdate(updated, false);
-      return updated;
-    });
-    setSelectedButton(undefined);
+    Alert.alert(
+      'Delete button',
+      `Remove "${selectedButton.label}" from this remote?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => {
+            const updated = {
+              ...remote,
+              name: formData.name.trim() || remote.name,
+              icon: formData.icon,
+              columns: formData.columns,
+              buttons: remote.buttons.filter(b => b.id !== selectedButton.id),
+              updatedAt: Date.now(),
+            };
+            setRemote(updated);
+            persistUpdate(updated, false);
+            setSelectedButton(undefined);
+          },
+        },
+      ],
+    );
   };
 
   // ── Grid sizing ───────────────────────────────────────────────
@@ -209,6 +229,7 @@ export function CustomRemoteUpdationForm({ initialRemote }: CustomRemoteUpdation
         visible={selectedButton !== undefined}
         onCancel={() => setSelectedButton(undefined)}
         onSave={saveButton}
+        onDelete={deleteButton}
         button={selectedButton || null}
       />
     </View>

@@ -19,15 +19,14 @@ import {
   TouchableOpacity,
   StyleSheet,
   Keyboard,
-  GestureResponderEvent,
   PanResponder,
-  Vibration,
   Animated,
   Dimensions,
   KeyboardAvoidingView,
   Platform,
   Switch,
 } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { Keyboard as KeyboardIcon, Crosshair, Settings, X } from 'lucide-react-native';
 import { Gyroscope, Accelerometer } from 'expo-sensors';
 
@@ -36,36 +35,42 @@ import { connectionManager }         from '../../src/network/ConnectionManager';
 import { ModifierRow }               from '../../src/components/CommandCenter/ModifierRow';
 import { MSG }                       from '../../src/network/protocol';
 import { Theme }                     from '../../src/constants/theme';
-import { storage }                   from '../../src/store/deviceStore';
-
-// ── Persisted settings via MMKV ───────────────────────────────────────────
-
-function loadSensitivity(key: string, fallback: number): number {
-  return storage.getNumber(key) ?? fallback;
-}
+import { useSettingsStore }          from '../../src/store/settingsStore';
+import { useConnectionStore }        from '../../src/store/connectionStore';
+import { haptic }                    from '../../src/utils/haptics';
 
 const SCROLL_SENSITIVITY = 0.02;
 const { width: SCREEN_W } = Dimensions.get('window');
 
 export default function MouseModule() {
-  const { sendEvent } = useConnectivity();
+  const { sendEvent, status } = useConnectivity();
   const [showKeyboard, setShowKeyboard] = useState(false);
   const [laserMode, setLaserMode] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const keyboardInputRef = useRef<TextInput>(null);
 
-  // ── Configurable sensitivity ────────────────────────────────────────
-  const [trackpadSens, setTrackpadSens] = useState(() => loadSensitivity('trackpad', 1.5));
-  const [gyroSens, setGyroSens]         = useState(() => loadSensitivity('gyro', 50));
-  const [invertScroll, setInvertScroll] = useState(() => storage.getBoolean('invertScroll') ?? false);
+  // ── Configurable sensitivity (shared settings store) ────────────────
+  const settings = useSettingsStore();
+  const [trackpadSens, setTrackpadSens] = useState(settings.trackpadSensitivity);
+  const [gyroSens, setGyroSens]         = useState(settings.gyroSensitivity);
+  const [invertScroll, setInvertScroll] = useState(settings.invertScroll);
 
   // Keep refs in sync for hot-path access (no re-render needed)
   const trackpadSensRef = useRef(trackpadSens);
   const gyroSensRef     = useRef(gyroSens);
   const invertScrollRef = useRef(invertScroll);
-  useEffect(() => { trackpadSensRef.current = trackpadSens; storage.set('trackpad', trackpadSens); }, [trackpadSens]);
-  useEffect(() => { gyroSensRef.current = gyroSens;         storage.set('gyro', gyroSens);         }, [gyroSens]);
-  useEffect(() => { invertScrollRef.current = invertScroll; storage.set('invertScroll', invertScroll); }, [invertScroll]);
+  useEffect(() => {
+    trackpadSensRef.current = trackpadSens;
+    settings.patch({ trackpadSensitivity: trackpadSens });
+  }, [trackpadSens]);
+  useEffect(() => {
+    gyroSensRef.current = gyroSens;
+    settings.patch({ gyroSensitivity: gyroSens });
+  }, [gyroSens]);
+  useEffect(() => {
+    invertScrollRef.current = invertScroll;
+    settings.patch({ invertScroll });
+  }, [invertScroll]);
 
   // ── Gyro internals (complementary filter fusion) ────────────────────
   const gyroSubscription  = useRef<any>(null);
@@ -123,7 +128,7 @@ export default function MouseModule() {
         longPressTimer.current = setTimeout(() => {
           if (totalMovement.current < 10) {
             isDragging.current = true;
-            Vibration.vibrate(10);
+            haptic('medium');
             connectionManager.send(MSG.MOUSE_DOWN, { button: 'left' });
           }
         }, 400);
@@ -307,7 +312,7 @@ export default function MouseModule() {
       buttonHeld.current = 'left';
       isButtonDown.current = true;
       setLeftActive(true);
-      Vibration.vibrate(5);
+      haptic('light');
     }
   }, []);
 
@@ -329,9 +334,34 @@ export default function MouseModule() {
       buttonHeld.current = 'right';
       isButtonDown.current = true;
       setRightActive(true);
-      Vibration.vibrate(5);
+      haptic('light');
     }
   }, []);
+
+  // ── Safety: release held buttons/keys when leaving the screen ────────
+  const releaseHeld = useCallback(() => {
+    if (longPressTimer.current) { clearTimeout(longPressTimer.current); longPressTimer.current = null; }
+    if (isDragging.current) {
+      connectionManager.send(MSG.MOUSE_UP, { button: 'left' });
+      isDragging.current = false;
+    }
+    if (buttonHeld.current) {
+      connectionManager.send(MSG.MOUSE_UP, { button: buttonHeld.current });
+      buttonHeld.current = null;
+    }
+    if (isCtrlHeldForZoom.current) {
+      connectionManager.send(MSG.KEY_UP, { key: 'control' });
+      isCtrlHeldForZoom.current = false;
+    }
+    isButtonDown.current = false;
+    setLeftActive(false);
+    setRightActive(false);
+  }, []);
+
+  useFocusEffect(useCallback(() => () => releaseHeld(), [releaseHeld]));
+  useEffect(() => {
+    if (status !== 'connected') releaseHeld();
+  }, [status, releaseHeld]);
 
   // ── Keyboard ─────────────────────────────────────────────────────────
 
@@ -546,14 +576,16 @@ export default function MouseModule() {
           </View>
         )}
 
-        <View style={styles.gestureHints} pointerEvents="none">
-          <View style={styles.gestureHintRow}>
-            <Text style={styles.gestureHintText}>1 finger — move</Text>
+        {settings.showGestureHints && (
+          <View style={styles.gestureHints} pointerEvents="none">
+            <View style={styles.gestureHintRow}>
+              <Text style={styles.gestureHintText}>1 finger — move · tap — click</Text>
+            </View>
+            <View style={styles.gestureHintRow}>
+              <Text style={styles.gestureHintText}>2 finger — scroll · pinch — zoom · hold — drag</Text>
+            </View>
           </View>
-          <View style={styles.gestureHintRow}>
-            <Text style={styles.gestureHintText}>2 finger — scroll · pinch — zoom</Text>
-          </View>
-        </View>
+        )}
       </View>
 
       {/* ── Modifier row (keyboard mode only) ────────────────────────── */}

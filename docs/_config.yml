@@ -1,0 +1,9 @@
+title: JetDesk
+description: Local-first remote control for Windows. Raw TLS, certificate pinning, native input, and a phone UI built for real work.
+url: https://jet-labs.github.io
+baseurl: /jet-desk
+markdown: kramdown
+kramdown:
+  input: GFM
+  syntax_highlighter: rouge
+timezone: Asia/Kolkata

@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'rea
 import { useRouter } from 'expo-router';
 
 import { connectionManager } from '../../network/ConnectionManager';
+import { MSG } from '../../network/protocol';
 
 export interface CustomRemoteDeletionFormProps {
   remoteId: string;
@@ -29,13 +30,13 @@ export function CustomRemoteDeletionForm({ remoteId }: CustomRemoteDeletionFormP
 
     setDeleting(true);
 
-    const unsub = connectionManager.on('remote.config.delete.response', () => {
+    const unsub = connectionManager.on(MSG.REMOTE_CONFIG_DELETE_RESPONSE, () => {
       setDeleting(false);
       unsub();
       router.back();
     });
 
-    connectionManager.send('remote.config.delete', { id: remoteId });
+    connectionManager.send(MSG.REMOTE_CONFIG_DELETE, { id: remoteId });
 
     // Safety fallback
     setTimeout(() => {

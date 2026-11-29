@@ -6,7 +6,9 @@ import { Theme } from '../../constants/theme';
 import { useDeviceStore } from '../../store/deviceStore';
 import { CustomRemoteConfig } from '../../constants/remotes';
 import { connectionManager } from '../../network/ConnectionManager';
+import { MSG } from '../../network/protocol';
 import { CustomRemoteEditor, RemoteMetadata } from './CustomRemoteEditor';
+import { useToast } from '../ui/Toast';
 
 export function CustomRemoteAddingForm() {
   const router          = useRouter();
@@ -16,6 +18,7 @@ export function CustomRemoteAddingForm() {
 
   const [saving, setSaving]     = useState(false);
   const [formData, setFormData] = useState<RemoteMetadata>({ name: '', icon: 'LayoutGrid', columns: 3 });
+  const toast = useToast();
 
   const handleCreate = () => {
     if (!activeDevice?.ip || !activeDevice?.sessionToken) return;
@@ -34,20 +37,25 @@ export function CustomRemoteAddingForm() {
       updatedAt: Date.now(),
     };
 
-    const unsub = connectionManager.on('remote.config.push.response', () => {
+    const unsub = connectionManager.on(MSG.REMOTE_CONFIG_PUSH_RESPONSE, (msg: any) => {
       setSaving(false);
       unsub();
-      router.replace(`/remote-editor/${newId}` as any);
+      if (msg.payload?.ok === false) {
+        toast.show(msg.payload?.error || 'Could not create the remote', 'error');
+        return;
+      }
+      toast.show('Remote created', 'success');
+      router.replace(`/remote/custom/${newId}/edit` as any);
     });
 
-    connectionManager.send('remote.config.push', newRemote);
+    connectionManager.send(MSG.REMOTE_CONFIG_PUSH, newRemote);
 
-    // Timeout fallback
+    // Timeout fallback keeps the UI usable on a slow link.
     setTimeout(() => {
       setSaving(false);
       unsub();
-      router.replace(`/remote-editor/${newId}` as any);
-    }, 2000);
+      router.replace(`/remote/custom/${newId}/edit` as any);
+    }, 2500);
   };
 
   const isDisabled = !formData.name.trim() || saving;

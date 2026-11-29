@@ -24,10 +24,18 @@ interface TopBarProps {
   onDisconnect: () => void;
   onMenuPress?: () => void;
   activeModuleLabel?: string;
+  latencyMs?: number | null;
 }
 
-export function TopBar({ deviceName, onDisconnect, onMenuPress, activeModuleLabel }: TopBarProps) {
+export function TopBar({ deviceName, onDisconnect, onMenuPress, activeModuleLabel, latencyMs }: TopBarProps) {
   const insets = useSafeAreaInsets();
+  const qualityColor = latencyMs == null
+    ? '#3ecf8e'
+    : latencyMs < 80
+      ? '#3ecf8e'
+      : latencyMs < 180
+        ? '#f5a623'
+        : '#e5484d';
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -45,12 +53,13 @@ export function TopBar({ deviceName, onDisconnect, onMenuPress, activeModuleLabe
             </TouchableOpacity>
           )}
           <View style={styles.statusBadge}>
-            <View style={styles.statusPulse} />
-            <View style={styles.statusDot} />
+            <View style={[styles.statusPulse, { backgroundColor: `${qualityColor}20` }]} />
+            <View style={[styles.statusDot, { backgroundColor: qualityColor }]} />
           </View>
           <View style={styles.textStack}>
-            <Text style={styles.label}>
-              {activeModuleLabel ? activeModuleLabel.toUpperCase() : 'CONNECTED TO'}
+            <Text style={styles.label} numberOfLines={1}>
+              {(activeModuleLabel ? activeModuleLabel.toUpperCase() : 'CONNECTED')}
+              {latencyMs != null ? `  ·  ${latencyMs} MS` : ''}
             </Text>
             <Text style={styles.deviceName} numberOfLines={1}>
               {deviceName}

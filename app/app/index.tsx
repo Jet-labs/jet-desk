@@ -8,7 +8,7 @@
  *   4. Nearby / Saved device lists
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -24,9 +24,12 @@ import {
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Command, QrCode, Radio, Monitor, CircleDot, ChevronRight, ArrowRight } from 'lucide-react-native';
+import {
+  Command, QrCode, Radio, Monitor, CircleDot, ChevronRight, ArrowRight, RefreshCw, WifiOff,
+} from 'lucide-react-native';
 
 import { useDeviceStore, SavedDevice } from '../src/store/deviceStore';
+import { useSettingsStore } from '../src/store/settingsStore';
 import { useConnectivity } from '../src/contexts/ConnectivityContext';
 import { Theme } from '../src/constants/theme';
 
@@ -38,18 +41,21 @@ export default function DiscoveryHub() {
   const [connectingDeviceId, setConnectingDeviceId] = useState<string | null>(null);
   const [refreshing, setRefreshing]           = useState(false);
 
-  const { discoveredDevices, status, connect, retryScan } = useConnectivity();
+  const {
+    discoveredDevices, status, errorMessage, errorCode, isScanning, scanError,
+    connect, cancelConnect, clearError, retryScan,
+  } = useConnectivity();
   const { devices, loadDevices, setActiveDevice, removeDevice } = useDeviceStore();
+  const autoConnectOnLaunch = useSettingsStore(s => s.autoConnectOnLaunch);
+  const attemptedAutoConnect = useRef(false);
 
-  useEffect(() => { loadDevices(); }, []);
+  useEffect(() => { loadDevices(); }, [loadDevices]);
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
     retryScan();
     loadDevices();
-    setTimeout(() => {
-      setRefreshing(false);
-    }, 1000);
+    setTimeout(() => setRefreshing(false), 1200);
   }, [retryScan, loadDevices]);
 
   useFocusEffect(useCallback(() => {
@@ -59,16 +65,45 @@ export default function DiscoveryHub() {
   useEffect(() => {
     if (status === 'connected') {
       setConnectingDeviceId(null);
-      router.push('/remote' as any);
+      router.replace('/remote/home' as any);
     }
-    if (status === 'error') setConnectingDeviceId(null);
-  }, [status]);
+    if (status === 'error' || status === 'disconnected') setConnectingDeviceId(null);
+  }, [status, router]);
 
   const handleSavedDeviceTap = useCallback((device: SavedDevice) => {
+    // Tapping the device we're currently connecting to cancels the attempt
+    if (connectingDeviceId === device.id) {
+      cancelConnect();
+      setConnectingDeviceId(null);
+      return;
+    }
+
+    // A device without a token must go through the PIN flow. Connecting
+    // directly would leave the app stuck at "authenticating" with no screen
+    // listening for the pairing challenge.
+    if (!device.sessionToken) {
+      setActiveDevice(device.id);
+      router.push({
+        pathname: '/pair',
+        params: {
+          ip: device.ip,
+          fingerprint: device.certFingerprint || '',
+          hostname: device.hostname,
+          manual: device.certFingerprint ? 'false' : 'true',
+        },
+      });
+      return;
+    }
+
     setActiveDevice(device.id);
     setConnectingDeviceId(device.id);
     connect(device.id);
-  }, [connect, setActiveDevice]);
+  }, [connect, cancelConnect, connectingDeviceId, router, setActiveDevice]);
+
+  const handleCancelConnect = useCallback(() => {
+    cancelConnect();
+    setConnectingDeviceId(null);
+  }, [cancelConnect]);
 
   const handleSavedDeviceLongPress = useCallback((device: SavedDevice) => {
     Alert.alert(
@@ -88,11 +123,33 @@ export default function DiscoveryHub() {
     const hostname    = txt.hostname || service.name;
 
     if (ip && fingerprint) {
+      const saved = devices.find(device => {
+        const a = (device.certFingerprint || '').replace(/[^a-f0-9]/gi, '').toLowerCase();
+        const b = String(fingerprint).replace(/[^a-f0-9]/gi, '').toLowerCase();
+        return a && b && a === b;
+      });
+      if (saved?.sessionToken) {
+        handleSavedDeviceTap(saved);
+        return;
+      }
       router.push({ pathname: '/pair', params: { ip, fingerprint, hostname: hostname || 'Unknown PC' } });
     } else {
       Alert.alert('Connection Error', 'Device did not broadcast valid parameters.');
     }
-  }, [router]);
+  }, [devices, handleSavedDeviceTap, router]);
+
+  // Optional auto-connect to the most recent device on a cold launch. It is
+  // off by default, and never fights a user-initiated attempt.
+  useEffect(() => {
+    if (attemptedAutoConnect.current) return;
+    if (!autoConnectOnLaunch) return;
+    if (status !== 'disconnected' || devices.length === 0) return;
+    const last = [...devices].sort((a, b) => (b.lastConnected || 0) - (a.lastConnected || 0))[0];
+    if (!last?.sessionToken) return;
+    attemptedAutoConnect.current = true;
+    const timer = setTimeout(() => handleSavedDeviceTap(last), 500);
+    return () => clearTimeout(timer);
+  }, [autoConnectOnLaunch, devices, status, handleSavedDeviceTap]);
 
   const handleManualConnect = useCallback(() => {
     const ip = manualIp.trim();
@@ -102,6 +159,7 @@ export default function DiscoveryHub() {
   }, [manualIp, router]);
 
   const isConnecting = status === 'connecting' || status === 'authenticating' || status === 'reconnecting';
+  const savedDevices = [...devices].sort((a, b) => (b.lastConnected || 0) - (a.lastConnected || 0));
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
@@ -115,6 +173,39 @@ export default function DiscoveryHub() {
              status === 'authenticating'? 'Authenticating…' :
              'Reconnecting…'}
           </Text>
+          <TouchableOpacity
+            style={styles.cancelBtn}
+            onPress={handleCancelConnect}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.cancelBtnText}>Cancel</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* ── Connection error banner ─────────────────────────────────── */}
+      {status === 'error' && (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorBannerText} numberOfLines={3}>
+            {errorMessage || 'Connection failed. Check the IP and try again.'}
+            {errorCode === 'CERT_MISMATCH' ? '\nThe PC certificate changed. Forget the device and pair again.' : ''}
+            {errorCode === 'RECONNECT_EXHAUSTED' ? '\nThe PC did not come back. Check that JetDesk is running.' : ''}
+          </Text>
+          <TouchableOpacity style={styles.cancelBtn} onPress={clearError} activeOpacity={0.7}>
+            <Text style={styles.cancelBtnText}>Dismiss</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {scanError && (
+        <View style={styles.scanBanner}>
+          <WifiOff size={15} color={Theme.colors.warning} />
+          <Text style={styles.scanBannerText} numberOfLines={2}>
+            {scanError} — use the manual IP option or scan the QR code.
+          </Text>
+          <TouchableOpacity style={styles.cancelBtn} onPress={retryScan} activeOpacity={0.7}>
+            <Text style={styles.cancelBtnText}>Retry</Text>
+          </TouchableOpacity>
         </View>
       )}
 
@@ -142,6 +233,28 @@ export default function DiscoveryHub() {
             <Text style={styles.appTagline}>Remote control for your PC</Text>
           </View>
         </View>
+
+        {/* ── Continue with last PC ──────────────────────────────────── */}
+        {savedDevices[0] && (
+          <TouchableOpacity
+            style={styles.resumeCard}
+            onPress={() => handleSavedDeviceTap(savedDevices[0])}
+            onLongPress={() => handleSavedDeviceLongPress(savedDevices[0])}
+            activeOpacity={0.72}
+          >
+            <View style={styles.resumeIcon}><Monitor size={20} color={Theme.colors.accent} /></View>
+            <View style={styles.resumeText}>
+              <Text style={styles.resumeLabel}>CONTINUE</Text>
+              <Text style={styles.resumeName} numberOfLines={1}>{savedDevices[0].hostname}</Text>
+              <Text style={styles.resumeMeta} numberOfLines={1}>
+                {savedDevices[0].ip}{savedDevices[0].lastConnected ? ` · ${new Date(savedDevices[0].lastConnected).toLocaleDateString()}` : ''}
+              </Text>
+            </View>
+            {connectingDeviceId === savedDevices[0].id
+              ? <ActivityIndicator color={Theme.colors.accent} />
+              : <ArrowRight size={18} color={Theme.colors.accent} />}
+          </TouchableOpacity>
+        )}
 
         {/* ── QR hero action ─────────────────────────────────────────── */}
         <TouchableOpacity
@@ -173,7 +286,7 @@ export default function DiscoveryHub() {
               placeholderTextColor={Theme.colors.textTertiary}
               value={manualIp}
               onChangeText={setManualIp}
-              keyboardType="numeric"
+              keyboardType="decimal-pad"
               returnKeyType="go"
               onSubmitEditing={handleManualConnect}
               autoCorrect={false}
@@ -222,31 +335,45 @@ export default function DiscoveryHub() {
         {/* ── Saved devices ──────────────────────────────────────────── */}
         {devices.length > 0 && (
           <View style={styles.section}>
-            <Text style={styles.sectionLabel}>SAVED</Text>
+            <Text style={styles.sectionLabel}>SAVED · {devices.length}</Text>
             <View style={styles.deviceList}>
-              {devices.map(device => (
-                <TouchableOpacity
-                  key={device.id}
-                  style={styles.deviceCard}
-                  onPress={() => handleSavedDeviceTap(device)}
-                  onLongPress={() => handleSavedDeviceLongPress(device)}
-                  disabled={connectingDeviceId === device.id}
-                  activeOpacity={0.65}
-                >
-                  <View style={styles.deviceIconCell}>
-                    <Monitor size={18} color={Theme.colors.textSecondary} strokeWidth={2} />
-                  </View>
-                  <View style={styles.deviceTextCol}>
-                    <Text style={styles.deviceName}>{device.hostname}</Text>
-                    <Text style={styles.deviceIp}>{device.ip}</Text>
-                  </View>
-                  {connectingDeviceId === device.id ? (
-                    <ActivityIndicator size="small" color={Theme.colors.accent} />
-                  ) : (
-                    <ChevronRight size={18} color={Theme.colors.textTertiary} strokeWidth={2} />
-                  )}
-                </TouchableOpacity>
-              ))}
+              {savedDevices.map(device => {
+                const nearby = discoveredDevices.some(service => {
+                  const txt = service.txt || {};
+                  const fp = txt.fingerprint || txt.fp;
+                  return !!fp && !!device.certFingerprint && (
+                    fp === device.certFingerprint ||
+                    fp.replace(/:/g, '').toLowerCase() === device.certFingerprint.replace(/:/g, '').toLowerCase()
+                  );
+                });
+                return (
+                  <TouchableOpacity
+                    key={device.id}
+                    style={styles.deviceCard}
+                    onPress={() => handleSavedDeviceTap(device)}
+                    onLongPress={() => handleSavedDeviceLongPress(device)}
+                    activeOpacity={0.65}
+                  >
+                    <View style={styles.deviceIconCell}>
+                      <Monitor size={18} color={nearby ? Theme.colors.accent : Theme.colors.textSecondary} strokeWidth={2} />
+                    </View>
+                    <View style={styles.deviceTextCol}>
+                      <Text style={styles.deviceName}>{device.hostname}</Text>
+                      <Text style={styles.deviceIp}>
+                        {device.ip}{nearby ? ' · online' : device.lastConnected ? ` · ${new Date(device.lastConnected).toLocaleDateString()}` : ''}
+                      </Text>
+                    </View>
+                    {connectingDeviceId === device.id ? (
+                      <View style={styles.connectingCell}>
+                        <ActivityIndicator size="small" color={Theme.colors.accent} />
+                        <Text style={styles.cancelHint}>tap to cancel</Text>
+                      </View>
+                    ) : (
+                      <ChevronRight size={18} color={Theme.colors.textTertiary} strokeWidth={2} />
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
             </View>
           </View>
         )}
@@ -289,6 +416,64 @@ const styles = StyleSheet.create({
     color: Theme.colors.accent,
     fontSize: Theme.fontSize.sm,
     fontWeight: Theme.fontWeight.semiBold,
+    flex: 1,
+    textAlign: 'center',
+  },
+  cancelBtn: {
+    paddingHorizontal: Theme.spacing.sm + 4,
+    paddingVertical: Theme.spacing.xs,
+    borderRadius: Theme.radius.full,
+    borderWidth: 1,
+    borderColor: Theme.colors.borderLight,
+    backgroundColor: Theme.colors.surfaceElevated,
+  },
+  cancelBtnText: {
+    color: Theme.colors.textSecondary,
+    fontSize: Theme.fontSize.sm,
+    fontWeight: Theme.fontWeight.semiBold,
+  },
+  connectingCell: {
+    alignItems: 'center',
+    gap: 2,
+  },
+  cancelHint: {
+    color: Theme.colors.textTertiary,
+    fontSize: Theme.fontSize.micro,
+    fontWeight: Theme.fontWeight.medium,
+  },
+
+  // ── Error banner ────────────────────────────────────────────────────
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Theme.spacing.sm,
+    paddingVertical: Theme.spacing.sm,
+    paddingHorizontal: Theme.spacing.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Theme.colors.border,
+    backgroundColor: Theme.colors.errorDim,
+  },
+  errorBannerText: {
+    flex: 1,
+    color: Theme.colors.error,
+    fontSize: Theme.fontSize.sm,
+    fontWeight: Theme.fontWeight.medium,
+  },
+  scanBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Theme.spacing.sm,
+    paddingVertical: Theme.spacing.sm,
+    paddingHorizontal: Theme.spacing.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Theme.colors.border,
+    backgroundColor: Theme.colors.warningDim,
+  },
+  scanBannerText: {
+    flex: 1,
+    color: Theme.colors.warning,
+    fontSize: Theme.fontSize.caption,
+    lineHeight: 16,
   },
 
   // ── Scroll ──────────────────────────────────────────────────────────
@@ -326,6 +511,47 @@ const styles = StyleSheet.create({
     color: Theme.colors.textTertiary,
     fontSize: Theme.fontSize.caption,
     fontWeight: Theme.fontWeight.medium,
+    marginTop: 1,
+  },
+
+  // ── Resume card ───────────────────────────────────────────────────────
+  resumeCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Theme.spacing.md,
+    padding: Theme.spacing.md,
+    backgroundColor: Theme.colors.accentDim,
+    borderWidth: 1,
+    borderColor: Theme.colors.accentBorder,
+    borderRadius: Theme.radius.xl,
+    marginBottom: Theme.spacing.sm,
+  },
+  resumeIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: Theme.radius.md,
+    backgroundColor: 'rgba(62,207,142,0.12)',
+    borderWidth: 1,
+    borderColor: Theme.colors.accentBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  resumeText: { flex: 1 },
+  resumeLabel: {
+    color: Theme.colors.accent,
+    fontSize: 9,
+    fontWeight: Theme.fontWeight.bold,
+    letterSpacing: 1.4,
+  },
+  resumeName: {
+    color: Theme.colors.textPrimary,
+    fontSize: Theme.fontSize.body,
+    fontWeight: Theme.fontWeight.semiBold,
+    marginTop: 2,
+  },
+  resumeMeta: {
+    color: Theme.colors.textTertiary,
+    fontSize: 11,
     marginTop: 1,
   },
 

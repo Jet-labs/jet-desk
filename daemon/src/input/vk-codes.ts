@@ -104,6 +104,15 @@ export const VK: Record<string, number> = {
   backslash:    0xDC,  // \|
   rbracket:     0xDD,  // ]}
   quote:        0xDE,  // '"
+
+  // Friendly aliases kept for old custom remotes.
+  win:          0x5B,
+  control:      0x11,
+  command:      0x5B,
+  cmd:          0x5B,
+  super:        0x5B,
+  meta:         0x5B,
+  option:       0x12,
 };
 
 // Resolve a key string (case-insensitive) to a VK code
@@ -143,6 +152,9 @@ export function isExtendedKey(vk: number): boolean {
     0x5B, 0x5C, 0x5D,       // LWin, RWin, Apps
     0xA1, 0xA3, 0xA5,       // RShift, RCtrl, RAlt
     0x6F, 0x90, 0x91,       // Divide, NumLock, ScrollLock
+    // Browser and media keys are delivered with the E0 prefix on Windows.
+    0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xAC,
+    0xAD, 0xAE, 0xAF, 0xB0, 0xB1, 0xB2, 0xB3,
   ];
   return extended.includes(vk);
 }

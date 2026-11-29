@@ -35,8 +35,8 @@ export function RemoteGrid({ remote, onButtonPress }: RemoteGridProps) {
   return (
     <View style={styles.gridRow}>
       {remote.buttons.map(button => {
-        const colSpan = button.size === '2x1' ? 2 : 1;
-        const rowSpan = button.size === '1x2' ? 2 : 1;
+        const colSpan = button.size === '2x1' || button.size === '2x2' ? 2 : 1;
+        const rowSpan = button.size === '1x2' || button.size === '2x2' ? 2 : 1;
         const w = buttonBase * colSpan + GRID_GAP * (colSpan - 1);
         const h = Math.max(buttonBase * rowSpan + GRID_GAP * (rowSpan - 1), 72);
 

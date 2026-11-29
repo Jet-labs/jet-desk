@@ -1,40 +1,25 @@
 /**
  * Remote Action Plugin System
  *
- * Decodes `remote.action` messages from the phone and dispatches
- * them to the correct input handler on the daemon.
- *
- * Architecture:
- *   Phone sends  →  { type: 'remote.action', payload: { remoteId, actionId, value } }
- *   Daemon parses →  looks up actionId in registry → executes with value
- *
- * Built-in actions cover all protocol-level operations:
- *   key.tap, key.down, key.up, shortcut, type
- *   mouse.click, mouse.down, mouse.up, mouse.scroll
- *   system.lock, system.shutdown, system.restart, system.sleep
- *   app.launch
- *   shell.exec
+ * Custom remotes are data, not code. A button names an action and supplies a
+ * payload; the daemon resolves the action through this registry. Keeping the
+ * registry explicit is what makes import/export of custom remotes safe.
  */
 
-import {
-  keyTap, keyDown, keyUp, sendShortcut, typeString,
-} from '../input/keyboard.js';
-import {
-  clickMouse, mouseDown, mouseUp, scrollMouse, MouseButton,
-} from '../input/mouse.js';
-import { focusWindow, launchApp } from '../system/windows.js';
+import { keyTap, keyDown, keyUp, sendShortcut, typeString } from '../input/keyboard.js';
+import { clickMouse, mouseDown, mouseUp, scrollMouse, MouseButton } from '../input/mouse.js';
+import { focusWindow, minimizeWindow, maximizeWindow, closeWindow, launchAppById, launchApp } from '../system/windows.js';
 import { handleShellExec } from '../system/shell.js';
-import os from 'os';
+import { inputMacro } from '../input/index.js';
+import { turnMonitorOff } from '../system/monitor.js';
+import { sendWol } from '../wol/index.js';
 import { ConnectionContext } from '../security/auth.js';
-import { send } from './message-handler.js';
-
-// ─── Action handler interface ─────────────────────────────────────────────────
+import { send } from '../protocol/router.js';
+import { makeMessage } from '../types/protocol.js';
 
 interface ActionHandler {
   execute: (value: Record<string, any>, ctx?: ConnectionContext) => Promise<void>;
 }
-
-// ─── Registry ─────────────────────────────────────────────────────────────────
 
 const actionRegistry = new Map<string, ActionHandler>();
 
@@ -42,132 +27,151 @@ function register(actionId: string, handler: ActionHandler) {
   actionRegistry.set(actionId, handler);
 }
 
-// ─── Built-in action handlers ─────────────────────────────────────────────────
+function systemKey(actionId: string, key: string) {
+  register(actionId, {
+    execute: async () => { keyTap(key); },
+  });
+}
 
-function registerBuiltinActions() {
+function registerBuiltinActions(): void {
   // ── Keyboard ────────────────────────────────────────────────────────────
   register('input.key.tap', {
     execute: async (value) => {
-      const { key, modifiers = [] } = value as { key: string; modifiers?: string[] };
-      keyTap(key, modifiers);
+      const { key, modifiers = [] } = value;
+      if (typeof key === 'string') keyTap(key, Array.isArray(modifiers) ? modifiers : []);
     },
   });
-
   register('input.key.down', {
-    execute: async (value) => {
-      const { key } = value as { key: string };
-      keyDown(key);
-    },
+    execute: async (value) => { if (typeof value.key === 'string') keyDown(value.key); },
   });
-
   register('input.key.up', {
-    execute: async (value) => {
-      const { key } = value as { key: string };
-      keyUp(key);
-    },
+    execute: async (value) => { if (typeof value.key === 'string') keyUp(value.key); },
   });
-
   register('input.shortcut', {
     execute: async (value) => {
-      const { keys } = value as { keys: string[] };
-      sendShortcut(keys);
+      if (Array.isArray(value.keys)) sendShortcut(value.keys.filter((k: unknown) => typeof k === 'string'));
     },
   });
-
   register('input.type', {
+    execute: async (value) => { if (typeof value.text === 'string') typeString(value.text); },
+  });
+  register('input.macro', {
     execute: async (value) => {
-      const { text } = value as { text: string };
-      if (typeof text === 'string') typeString(text);
+      if (Array.isArray(value.steps)) await inputMacro(value.steps.slice(0, 50));
     },
   });
 
   // ── Mouse ───────────────────────────────────────────────────────────────
   register('input.mouse.click', {
     execute: async (value) => {
-      const { button = 'left', double = false } = value as { button?: MouseButton; double?: boolean };
-      clickMouse(button, double);
+      const { button = 'left', double = false } = value;
+      clickMouse(button as MouseButton, !!double);
     },
   });
-
   register('input.mouse.down', {
-    execute: async (value) => {
-      const { button = 'left' } = value as { button?: MouseButton };
-      mouseDown(button);
-    },
+    execute: async (value) => mouseDown((value.button || 'left') as MouseButton),
   });
-
   register('input.mouse.up', {
-    execute: async (value) => {
-      const { button = 'left' } = value as { button?: MouseButton };
-      mouseUp(button);
-    },
+    execute: async (value) => mouseUp((value.button || 'left') as MouseButton),
   });
-
   register('input.mouse.scroll', {
-    execute: async (value) => {
-      const { dx = 0, dy = 0 } = value as { dx?: number; dy?: number };
-      scrollMouse(dx, dy);
-    },
+    execute: async (value) => scrollMouse(Number(value.dx) || 0, Number(value.dy) || 0),
   });
 
-  // ── System ──────────────────────────────────────────────────────────────
+  // ── Media / volume ──────────────────────────────────────────────────────
+  systemKey('system.volume.up', 'volume_up');
+  systemKey('system.volume.down', 'volume_down');
+  systemKey('system.volume.mute', 'volume_mute');
+  systemKey('system.media.play_pause', 'media_play_pause');
+  systemKey('system.media.next', 'media_next');
+  systemKey('system.media.previous', 'media_prev');
+  systemKey('system.media.stop', 'media_stop');
+
+  // ── Power ───────────────────────────────────────────────────────────────
   register('system.sleep', {
     execute: async () => {
-      import('child_process').then(({ exec }) =>
-        exec('rundll32.exe powrprof.dll,SetSuspendState 0,1,0'),
-      );
+      const { execFile } = await import('child_process');
+      execFile('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0'], { windowsHide: true }, () => { /* ignore */ });
     },
   });
-
   register('system.lock', {
     execute: async () => {
-      import('child_process').then(({ exec }) =>
-        exec('rundll32.exe user32.dll,LockWorkStation'),
-      );
+      const { execFile } = await import('child_process');
+      execFile('rundll32.exe', ['user32.dll,LockWorkStation'], { windowsHide: true }, () => { /* ignore */ });
     },
   });
-
   register('system.shutdown', {
     execute: async () => {
-      import('child_process').then(({ exec }) => exec('shutdown /s /t 5'));
+      const { execFile } = await import('child_process');
+      execFile('shutdown.exe', ['/s', '/t', '10', '/c', 'JetDesk: remote shutdown requested'], { windowsHide: true }, () => { /* ignore */ });
     },
   });
-
   register('system.restart', {
     execute: async () => {
-      import('child_process').then(({ exec }) => exec('shutdown /r /t 5'));
+      const { execFile } = await import('child_process');
+      execFile('shutdown.exe', ['/r', '/t', '10', '/c', 'JetDesk: remote restart requested'], { windowsHide: true }, () => { /* ignore */ });
+    },
+  });
+  register('system.power.cancel', {
+    execute: async () => {
+      const { execFile } = await import('child_process');
+      execFile('shutdown.exe', ['/a'], { windowsHide: true }, () => { /* ignore */ });
+    },
+  });
+  register('system.signout', {
+    execute: async () => {
+      const { execFile } = await import('child_process');
+      execFile('shutdown.exe', ['/l'], { windowsHide: true }, () => { /* ignore */ });
+    },
+  });
+  register('system.monitor.off', {
+    execute: async () => { turnMonitorOff(); },
+  });
+  register('system.wol', {
+    execute: async (value) => {
+      if (typeof value.mac === 'string') {
+        sendWol(value.mac, typeof value.broadcast === 'string' ? value.broadcast : '255.255.255.255', Number(value.port) || 9);
+      }
     },
   });
 
   // ── App & Window ────────────────────────────────────────────────────────
   register('system.app.launch', {
     execute: async (value) => {
-      const { path } = value as { path: string };
-      launchApp(path);
+      if (typeof value.path === 'string') launchApp(value.path);
     },
   });
-
-  register('system.windows.focus', {
+  register('system.apps.launch', {
     execute: async (value) => {
-      const { hwnd } = value as { hwnd: string };
-      focusWindow(hwnd);
+      if (typeof value.appId === 'string') await launchAppById(value.appId);
     },
+  });
+  register('system.windows.focus', {
+    execute: async (value) => { if (typeof value.hwnd === 'string') focusWindow(value.hwnd); },
+  });
+  register('system.windows.minimize', {
+    execute: async (value) => { if (typeof value.hwnd === 'string') minimizeWindow(value.hwnd); },
+  });
+  register('system.windows.maximize', {
+    execute: async (value) => { if (typeof value.hwnd === 'string') maximizeWindow(value.hwnd); },
+  });
+  register('system.windows.close', {
+    execute: async (value) => { if (typeof value.hwnd === 'string') closeWindow(value.hwnd); },
   });
 
   // ── Shell ───────────────────────────────────────────────────────────────
   register('system.shell.exec', {
     execute: async (value, ctx) => {
-      const { cmd, args = [] } = value as { cmd: string; args?: string[] };
-      if (!ctx) {
-        console.warn('[Plugin] shell.exec requires connection context');
-        return;
-      }
-      handleShellExec(ctx, cmd, args, `remote-${Date.now()}`);
+      if (!ctx) return;
+      const processId = `remote-${Date.now()}`;
+      const command = typeof value.command === 'string' ? value.command : undefined;
+      const cmd = typeof value.cmd === 'string' ? value.cmd : '';
+      const args = Array.isArray(value.args) ? value.args.filter((a: unknown) => typeof a === 'string') : [];
+      handleShellExec(ctx, cmd, args, processId, { command });
     },
   });
 }
 
-// Initialize registry once
 let initialized = false;
 function ensureInitialized() {
   if (!initialized) {
@@ -176,42 +180,68 @@ function ensureInitialized() {
   }
 }
 
-// ─── Public API ─────────────────────────────────────────────────────────────────
+// ─── Public API ──────────────────────────────────────────────────────────────
 
 export async function executeRemoteAction(
   remoteId: string,
   actionId: string,
-  value?: string | number,
+  value?: unknown,
   ctx?: ConnectionContext,
 ): Promise<void> {
   ensureInitialized();
 
-  const parsedValue: Record<string, any> = typeof value === 'string'
-    ? JSON.parse(value)
-    : typeof value === 'number'
-      ? { value }
-      : {};
+  let parsedValue: Record<string, any> = {};
+  if (typeof value === 'string') {
+    if (value.trim()) {
+      try { parsedValue = JSON.parse(value); } catch {
+        parsedValue = { value };
+      }
+    }
+  } else if (typeof value === 'number') {
+    parsedValue = { value };
+  } else if (value && typeof value === 'object') {
+    parsedValue = value as Record<string, any>;
+  }
 
   const handler = actionRegistry.get(actionId);
   if (!handler) {
     console.warn(`[Plugin] Unknown action: ${actionId} (remote: ${remoteId})`);
+    if (ctx) {
+      send(ctx, makeMessage('remote.action.response', {
+        ok: false,
+        remoteId,
+        actionId,
+        error: `Unknown action: ${actionId}`,
+      }));
+    }
     return;
   }
 
   try {
     await handler.execute(parsedValue, ctx);
-  } catch (e) {
-    console.error(`[Plugin] Action ${actionId} failed:`, e);
+    if (ctx) {
+      send(ctx, makeMessage('remote.action.response', { ok: true, remoteId, actionId }));
+    }
+  } catch (error: any) {
+    console.error(`[Plugin] Action ${actionId} failed:`, error);
+    if (ctx) {
+      send(ctx, makeMessage('remote.action.response', {
+        ok: false,
+        remoteId,
+        actionId,
+        error: error?.message || String(error),
+      }));
+    }
   }
-}
-
-export function getPluginByAppTrigger(exeName: string): ActionHandler | null {
-  ensureInitialized();
-  // Future: map running exe name to a registered action
-  return null;
 }
 
 export function listRegisteredActions(): { id: string }[] {
   ensureInitialized();
-  return Array.from(actionRegistry.keys()).map(id => ({ id }));
+  return Array.from(actionRegistry.keys()).sort().map(id => ({ id }));
 }
+
+export function getPluginByAppTrigger(_exeName: string): ActionHandler | null {
+  ensureInitialized();
+  return null;
+}
+
